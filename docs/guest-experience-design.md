@@ -11,8 +11,8 @@ Design read: a mobile-first keepsake album for event guests, with tactile paper 
 - Photos have real feed and grid modes. Video entries have portrait players in Reels. Wishes and voice recordings share Catatan, with separate filters.
 - Motion marks opening, selection, and capture. There are no decorative endless loops. Reduced-motion preferences disable choreography.
 - Borders reuse the neutral table/card tone. Accent is reserved for primary actions and meaningful selected states.
-- All current packages include photo/video/voice/wish. Available frames respect max_frames, prioritizing the event's own frames over global ones. No new package restrictions are inferred from marketing copy.
-- Guest media is never requested at page load. Camera/microphone begin only on activation. Recordings have a preview and explicit submission, a 60-second cap, cleanup on close, and file-upload fallback.
+- All packages support photos, voice messages, and written wishes. The event package determines the available photo layouts and whether guests can send video. See the [default package limits](../README.md#batas-paket-bawaan).
+- The camera and microphone start only when a guest activates them. Guests can preview a recording before sending it. Voice messages are limited to 60 seconds. Video duration and file size depend on the package.
 - Empty albums remain empty until a guest contributes. Counts are derived from approved contributions. Private events expose no contribution payload to unauthorized guests.
 
-Verification and the delivery gate are recorded in [guest-experience-verification.md](guest-experience-verification.md). Database checks use the guarded in-memory PHPUnit environment or a dedicated temporary SQLite database, never the development MySQL database.
+The [November 2026 verification notes](guest-experience-verification.md) describe an earlier build. For the current checks, see [the testing guide](../README.md#sebelum-push). Use the guarded in-memory PHPUnit environment or a dedicated temporary SQLite database for database checks.

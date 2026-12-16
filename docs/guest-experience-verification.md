@@ -1,6 +1,6 @@
 # Guest experience verification
 
-Verified locally on 5 November 2026. Design rationale: [guest-experience-design.md](guest-experience-design.md).
+This report covers the local build tested on 5 November 2026. Package limits, access rules and test counts have changed since then. See the [current testing guide](../README.md#sebelum-push) and [album design](guest-experience-design.md).
 
 Mobile cover follow-up: PASS. Below 768px the animated envelope now precedes the event text and opening button. Browser checks at 320px and 390px confirm that order with no horizontal overflow. Desktop retains its two-column layout. Opening the cover still reaches the album; formatting, lint and production build pass.
 
