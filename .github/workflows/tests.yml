@@ -32,8 +32,22 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Setup Application
-        run: composer setup
+      - name: Install media tools
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install locked dependencies
+        run: |
+          cp .env.example .env
+          composer validate --strict
+          composer install --no-interaction --prefer-dist
+          php artisan key:generate
+          npm ci
+          npm run build
+
+      - name: Audit dependencies
+        run: |
+          composer audit --locked
+          npm audit --audit-level=high
 
       - name: Run CI Checks
         run: composer ci:check
