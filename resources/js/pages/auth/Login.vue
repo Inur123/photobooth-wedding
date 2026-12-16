@@ -28,8 +28,8 @@ const turnstileToken = ref('');
 <template>
     <AuthLayout
         current-tab="login"
-        title="Selamat Datang Kembali!"
-        description="Masuk untuk mengelola galeri, tema kartu & QR photobooth acaramu."
+        title="Masuk ke akun"
+        description="Buka album, bagikan kode QR, dan kelola kiriman tamu."
     >
         <Head title="Masuk — titip.moment" />
 
@@ -51,7 +51,7 @@ const turnstileToken = ref('');
             <div class="space-y-1.5">
                 <Label
                     for="email"
-                    class="block text-xs font-bold text-on-surface"
+                    class="block text-sm font-semibold text-print"
                 >
                     Email
                 </Label>
@@ -66,11 +66,10 @@ const turnstileToken = ref('');
                         type="email"
                         name="email"
                         required
-                        autofocus
                         :tabindex="1"
                         autocomplete="email"
                         placeholder="nama@email.com"
-                        class="h-11 w-full rounded-xl border-outline-variant/60 bg-surface/50 pr-4 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-primary-container focus:ring-2 focus:ring-primary-container/20"
+                        class="h-11 w-full rounded-lg border-stone-400 bg-white pr-4 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-stamp focus:ring-2 focus:ring-stamp/20"
                     />
                 </div>
                 <InputError :message="errors.email" />
@@ -81,14 +80,14 @@ const turnstileToken = ref('');
                 <div class="flex items-center justify-between">
                     <Label
                         for="password"
-                        class="block text-xs font-bold text-on-surface"
+                        class="block text-sm font-semibold text-print"
                     >
                         Kata Sandi
                     </Label>
                     <TextLink
                         v-if="canResetPassword"
                         :href="request()"
-                        class="text-xs font-semibold text-primary hover:text-primary-container"
+                        class="inline-flex min-h-11 items-center text-sm font-semibold text-stamp hover:underline"
                         :tabindex="5"
                     >
                         Lupa kata sandi?
@@ -107,7 +106,7 @@ const turnstileToken = ref('');
                         :tabindex="2"
                         autocomplete="current-password"
                         placeholder="Masukkan kata sandi"
-                        class="h-11 w-full rounded-xl border-outline-variant/60 bg-surface/50 pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-primary-container focus:ring-2 focus:ring-primary-container/20"
+                        class="h-11 w-full rounded-lg border-stone-400 bg-white pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-stamp focus:ring-2 focus:ring-stamp/20"
                     />
                 </div>
                 <InputError :message="errors.password" />
@@ -118,7 +117,7 @@ const turnstileToken = ref('');
                 <Checkbox id="remember" name="remember" :tabindex="3" />
                 <Label
                     for="remember"
-                    class="ml-2 cursor-pointer text-xs font-medium text-on-surface-variant"
+                    class="ml-2 min-h-11 cursor-pointer text-sm font-medium text-on-surface-variant"
                 >
                     Ingat saya di perangkat ini
                 </Label>
@@ -129,23 +128,23 @@ const turnstileToken = ref('');
             <!-- Submit Button -->
             <Button
                 type="submit"
-                class="coral-button-gradient h-11 w-full rounded-full text-sm font-bold text-white transition-all duration-200"
+                class="min-h-12 w-full rounded-full bg-stamp text-sm font-semibold text-white hover:bg-red-900"
                 :tabindex="4"
                 :disabled="processing || (hasTurnstile && !turnstileToken)"
                 data-test="login-button"
             >
                 <Spinner v-if="processing" />
-                <span v-else>Masuk ke Akun</span>
+                <span v-else>Masuk</span>
             </Button>
 
             <div
-                class="border-t border-outline-variant/40 pt-3 text-center text-xs text-on-surface-variant"
+                class="border-t border-outline-variant/40 pt-3 text-center text-sm text-pencil"
             >
-                Belum punya akun event?
+                Belum punya akun?
                 <TextLink
                     :href="register()"
                     :tabindex="6"
-                    class="font-bold text-primary hover:underline"
+                    class="inline-flex min-h-11 items-center font-bold text-stamp hover:underline"
                 >
                     Daftar di sini
                 </TextLink>

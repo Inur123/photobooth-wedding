@@ -23,7 +23,7 @@ const inputEmail = ref(props.email);
 <template>
     <AuthLayout
         current-tab="reset"
-        title="Buat Kata Sandi Baru"
+        title="Buat kata sandi baru"
         description="Masukkan kata sandi baru untuk akun penyelenggara acaramu."
     >
         <Head title="Atur Ulang Kata Sandi — titip.moment" />
@@ -38,7 +38,7 @@ const inputEmail = ref(props.email);
             <div class="space-y-1">
                 <Label
                     for="email"
-                    class="block text-xs font-bold text-on-surface"
+                    class="block text-sm font-semibold text-print"
                 >
                     Alamat Email
                 </Label>
@@ -64,7 +64,7 @@ const inputEmail = ref(props.email);
             <div class="space-y-1">
                 <Label
                     for="password"
-                    class="block text-xs font-bold text-on-surface"
+                    class="block text-sm font-semibold text-print"
                 >
                     Kata Sandi Baru
                 </Label>
@@ -78,9 +78,8 @@ const inputEmail = ref(props.email);
                         id="password"
                         name="password"
                         autocomplete="new-password"
-                        autofocus
                         placeholder="Minimal 8 karakter"
-                        class="h-11 w-full rounded-xl border-outline-variant/60 bg-surface/50 pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-primary-container focus:ring-2 focus:ring-primary-container/20"
+                        class="h-11 w-full rounded-lg border-stone-400 bg-white pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-stamp focus:ring-2 focus:ring-stamp/20"
                     />
                 </div>
                 <p class="text-[11px] text-on-surface-variant">
@@ -92,7 +91,7 @@ const inputEmail = ref(props.email);
             <div class="space-y-1">
                 <Label
                     for="password_confirmation"
-                    class="block text-xs font-bold text-on-surface"
+                    class="block text-sm font-semibold text-print"
                 >
                     Konfirmasi Kata Sandi Baru
                 </Label>
@@ -107,7 +106,7 @@ const inputEmail = ref(props.email);
                         name="password_confirmation"
                         autocomplete="new-password"
                         placeholder="Ulangi kata sandi baru"
-                        class="h-11 w-full rounded-xl border-outline-variant/60 bg-surface/50 pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-primary-container focus:ring-2 focus:ring-primary-container/20"
+                        class="h-11 w-full rounded-lg border-stone-400 bg-white pr-10 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-stamp focus:ring-2 focus:ring-stamp/20"
                     />
                 </div>
                 <InputError :message="errors.password_confirmation" />
@@ -115,7 +114,7 @@ const inputEmail = ref(props.email);
 
             <Button
                 type="submit"
-                class="coral-button-gradient h-11 w-full rounded-full text-sm font-bold text-white transition-all duration-200"
+                class="min-h-12 w-full rounded-full bg-stamp text-sm font-semibold text-white hover:bg-red-900"
                 :disabled="processing"
                 data-test="reset-password-button"
             >

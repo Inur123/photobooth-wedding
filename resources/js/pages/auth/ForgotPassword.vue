@@ -22,7 +22,7 @@ const turnstileToken = ref('');
 <template>
     <AuthLayout
         current-tab="forgot"
-        title="Reset Kata Sandi"
+        title="Lupa kata sandi?"
         description="Masukkan alamat email yang terdaftar. Kami akan mengirimkan tautan aman untuk membuat kata sandi baru."
     >
         <Head title="Lupa Kata Sandi — titip.moment" />
@@ -43,9 +43,9 @@ const turnstileToken = ref('');
             <div class="space-y-1.5">
                 <Label
                     for="email"
-                    class="block text-xs font-bold text-on-surface"
+                    class="block text-sm font-semibold text-print"
                 >
-                    Email Terdaftar
+                    Email terdaftar
                 </Label>
                 <div class="relative">
                     <div
@@ -58,9 +58,8 @@ const turnstileToken = ref('');
                         type="email"
                         name="email"
                         autocomplete="off"
-                        autofocus
                         placeholder="nama@email.com"
-                        class="h-11 w-full rounded-xl border-outline-variant/60 bg-surface/50 pr-4 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-primary-container focus:ring-2 focus:ring-primary-container/20"
+                        class="h-11 w-full rounded-lg border-stone-400 bg-white pr-4 pl-10 text-sm text-on-surface outline-hidden transition-all focus:border-stamp focus:ring-2 focus:ring-stamp/20"
                     />
                 </div>
                 <InputError :message="errors.email" />
@@ -70,12 +69,12 @@ const turnstileToken = ref('');
 
             <Button
                 type="submit"
-                class="coral-button-gradient h-11 w-full rounded-full text-sm font-bold text-white transition-all duration-200"
+                class="min-h-12 w-full rounded-full bg-stamp text-sm font-semibold text-white hover:bg-red-900"
                 :disabled="processing || (hasTurnstile && !turnstileToken)"
                 data-test="email-password-reset-link-button"
             >
                 <Spinner v-if="processing" />
-                <span v-else>Kirim Link Reset</span>
+                <span v-else>Kirim tautan</span>
             </Button>
 
             <div

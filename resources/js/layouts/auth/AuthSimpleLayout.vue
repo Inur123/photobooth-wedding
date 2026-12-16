@@ -20,7 +20,13 @@ withDefaults(
     defineProps<{
         title?: string;
         description?: string;
-        currentTab?: 'login' | 'register' | 'forgot' | 'verify' | 'reset';
+        currentTab?:
+            | 'login'
+            | 'register'
+            | 'forgot'
+            | 'verify'
+            | 'reset'
+            | 'confirm';
     }>(),
     {
         title: '',
@@ -53,7 +59,7 @@ watch(
     <div
         class="sunset-mesh relative flex min-h-screen flex-col justify-between overflow-x-hidden font-sans text-on-surface antialiased selection:bg-primary-container selection:text-white"
     >
-        <Toaster position="top-right" close-button />
+        <Toaster position="bottom-right" close-button />
 
         <!-- Top Simple Navigation Strip -->
         <header
@@ -344,10 +350,7 @@ watch(
                             class="mt-6 flex items-center justify-center gap-2 border-t border-outline-variant/30 pt-4 text-xs text-on-surface-variant"
                         >
                             <ShieldCheck class="h-4 w-4 text-primary" />
-                            <span
-                                >Data acara dan galeri foto dienkripsi aman
-                                256-bit</span
-                            >
+                            <span>Atur akses galeri dari halaman acaramu.</span>
                         </div>
                     </div>
                 </section>

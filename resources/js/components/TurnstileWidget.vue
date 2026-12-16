@@ -111,7 +111,10 @@ function renderTurnstile(): void {
     widgetId.value = window.turnstile.render(containerRef.value, {
         sitekey: siteKey,
         theme: props.theme || 'light',
-        size: props.size,
+        size:
+            props.size === 'normal' && containerRef.value.clientWidth < 300
+                ? 'compact'
+                : props.size,
         callback: (responseToken: string) => {
             token.value = responseToken;
             emit('update:modelValue', responseToken);
@@ -247,11 +250,11 @@ defineExpose({
         v-if="siteKey"
         class="flex w-full flex-col items-start justify-start py-0.5"
     >
-        <div class="relative min-h-[65px] w-[300px]">
+        <div class="relative min-h-[65px] w-full max-w-[300px]">
             <!-- Skeleton Loader matching Turnstile shape -->
             <div
                 v-if="!isLoaded"
-                class="pointer-events-none absolute inset-0 z-10 flex h-[65px] w-[300px] items-center justify-between rounded-md border border-neutral-300/80 bg-[#f9f9f9] px-3.5 py-3 shadow-xs transition-opacity duration-200 select-none"
+                class="pointer-events-none absolute inset-0 z-10 flex h-[65px] w-full max-w-[300px] items-center justify-between rounded-md border border-neutral-300/80 bg-[#f9f9f9] px-3.5 py-3 shadow-xs transition-opacity duration-200 select-none"
                 aria-hidden="true"
             >
                 <div class="flex items-center gap-3">
@@ -284,7 +287,7 @@ defineExpose({
             <!-- Turnstile Widget Container -->
             <div
                 ref="containerRef"
-                class="flex min-h-[65px] w-[300px] items-center justify-start transition-opacity duration-200"
+                class="flex min-h-[65px] w-full max-w-[300px] items-center justify-start transition-opacity duration-200"
                 :class="isLoaded ? 'opacity-100' : 'opacity-0'"
                 style="color-scheme: light"
             ></div>
