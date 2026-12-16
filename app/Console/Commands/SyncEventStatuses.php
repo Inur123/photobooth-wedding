@@ -3,28 +3,19 @@
 namespace App\Console\Commands;
 
 use App\Enums\EventStatus;
-use App\Models\Contribution;
 use App\Models\Event;
+use App\Support\MediaRemoval;
+use Illuminate\Console\Attributes\Description;
+use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
+#[Signature('events:sync-statuses')]
+#[Description('Sinkronkan status acara dan bersihkan media setelah masa retensi berakhir.')]
 class SyncEventStatuses extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'events:sync-statuses';
-
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Perbarui status acara secara otomatis: tutup kiriman setelah hari-H dan tandai kadaluarsa setelah masa paket galeri habis.';
-
     public function handle(): int
     {
         $today = Carbon::today('Asia/Jakarta')->toDateString();
@@ -65,37 +56,21 @@ class SyncEventStatuses extends Command
             ->whereHas('contributions', function ($query) {
                 $query->whereNotNull('file_path')->orWhereNotNull('thumbnail_path');
             })
-            ->chunkById(50, function ($events) use (&$purgedEventsCount) {
+            ->chunkById(50, function ($events) use (&$purgedEventsCount, $purgeCutoff) {
                 foreach ($events as $event) {
-                    $event->contributions()
-                        ->where(function ($query) {
-                            $query->whereNotNull('file_path')->orWhereNotNull('thumbnail_path');
-                        })
-                        ->chunkById(100, function ($contributions) {
-                            foreach ($contributions as $contribution) {
-                                /** @var Contribution $contribution */
-                                $disk = $contribution->file_disk ?: 'local';
-                                if ($contribution->file_path && Storage::disk($disk)->exists($contribution->file_path)) {
-                                    Storage::disk($disk)->delete($contribution->file_path);
-                                }
-                                if ($contribution->thumbnail_path && Storage::disk($disk)->exists($contribution->thumbnail_path)) {
-                                    Storage::disk($disk)->delete($contribution->thumbnail_path);
-                                }
-                            }
-                        });
-
-                    Storage::disk('local')->deleteDirectory("events/{$event->id}");
-
-                    $event->contributions()
-                        ->where(function ($query) {
-                            $query->whereNotNull('file_path')->orWhereNotNull('thumbnail_path');
-                        })
-                        ->update([
-                            'file_path' => null,
-                            'thumbnail_path' => null,
-                            'size_bytes' => 0,
-                        ]);
-
+                    DB::transaction(function () use ($event, $purgeCutoff) {
+                        $locked = Event::whereKey($event->id)->where('status', EventStatus::Expired)
+                            ->where('is_demo', false)->where('expires_at', '<', $purgeCutoff)->lockForUpdate()->first();
+                        if (! $locked) {
+                            return;
+                        }
+                        foreach ($locked->contributions()->where(fn ($q) => $q->whereNotNull('file_path')
+                            ->orWhereNotNull('thumbnail_path'))->lockForUpdate()->lazyById(100) as $item) {
+                            MediaRemoval::schedule($item->file_disk, $item->file_path);
+                            MediaRemoval::schedule($item->file_disk, $item->thumbnail_path);
+                            $item->update(['file_path' => null, 'thumbnail_path' => null, 'size_bytes' => 0]);
+                        }
+                    });
                     $purgedEventsCount++;
                 }
             });

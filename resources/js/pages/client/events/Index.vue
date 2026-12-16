@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { formatCount } from '@/lib/utils';
+import DashboardPagination, {
+    type PageInfo,
+} from '@/components/DashboardPagination.vue';
+import { Input } from '@/components/ui/input';
+import { useDebounceFn } from '@vueuse/core';
+import { index } from '@/routes/client/events';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     CalendarDays,
     Check,
@@ -14,7 +21,7 @@ import {
     QrCode,
     Zap,
 } from '@lucide/vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import QrCardModal from '@/components/QrCardModal.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,6 +43,7 @@ type EventPackageDetail = {
     display_name: string;
     event_date: string | null;
     expires_at: string | null;
+    gallery_available: boolean;
     venue: string | null;
     status: string;
     contributions_count: number;
@@ -58,11 +66,46 @@ type EventPackageDetail = {
 };
 
 const props = defineProps<{
+    search: string;
     userEvents: EventPackageDetail[];
+    pagination: PageInfo;
+    packageSlug: string;
+    selectedEventId: string | null;
 }>();
 
-const selectedEventId = ref<string>(props.userEvents[0]?.id ?? '');
+const searchQuery = ref(props.search);
+const searchEvents = useDebounceFn(() => {
+    router.get(
+        index.url(),
+        { search: searchQuery.value.trim() || undefined },
+        { replace: true, preserveState: true, preserveScroll: true },
+    );
+}, 300);
+
+const selectedEventId = ref(
+    props.userEvents.find((event) => event.id === props.selectedEventId)?.id ??
+        props.userEvents[0]?.id ??
+        '',
+);
 const qrOpen = ref(false);
+
+watch(
+    () => props.userEvents,
+    (events) => {
+        selectedEventId.value =
+            events.find((event) => event.id === props.selectedEventId)?.id ??
+            events[0]?.id ??
+            '';
+    },
+);
+
+function showEvents(page: number) {
+    router.get(index.url(), {
+        page,
+        search: props.search || undefined,
+        paket: props.packageSlug || undefined,
+    });
+}
 
 const activeEvent = computed<EventPackageDetail | undefined>(() => {
     return (
@@ -135,7 +178,7 @@ function calculateExpiryStatus(
 <template>
     <Head title="Acara Saya" />
 
-    <div class="flex flex-col gap-6 p-3.5 pb-28 sm:p-6 sm:pb-8">
+    <div class="@container flex flex-col gap-6 p-4 wrap-anywhere sm:p-6">
         <!-- Header -->
         <header
             class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center"
@@ -153,13 +196,26 @@ function calculateExpiryStatus(
                 v-if="userEvents.length > 0"
                 class="text-xs text-muted-foreground"
             >
-                Total {{ userEvents.length }} acara terdaftar
+                {{ formatCount(pagination.total) }}
+                {{ search ? 'acara ditemukan' : 'acara terdaftar' }}
             </div>
         </header>
 
+        <Input
+            v-if="pagination.last_page > 1 || search || searchQuery"
+            v-model="searchQuery"
+            type="search"
+            aria-label="Cari acara"
+            placeholder="Cari acara atau lokasi"
+            class="max-w-md"
+            @input="searchEvents()"
+        />
+        <p v-if="search && !userEvents.length" role="status">
+            Acara tidak ditemukan. Coba nama atau lokasi lain.
+        </p>
         <!-- Empty state jika belum ada acara -->
         <div
-            v-if="userEvents.length === 0"
+            v-else-if="userEvents.length === 0"
             class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-card p-12 text-center"
         >
             <div
@@ -181,26 +237,29 @@ function calculateExpiryStatus(
 
         <template v-else>
             <!-- Event Switcher / Tabs jika akun punya lebih dari 1 acara -->
-            <div v-if="userEvents.length > 1" class="space-y-2">
+            <div v-if="pagination.total > 1" class="space-y-2">
                 <div
                     class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between"
                 >
                     <p
                         class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
                     >
-                        PILIH ACARA ANDA ({{ userEvents.length }} Acara):
+                        Pilih acara Anda
                     </p>
                     <span class="text-[11px] text-muted-foreground sm:text-xs">
                         Klik untuk melihat rincian acara &amp; paket
                         masing-masing
                     </span>
                 </div>
-                <div class="flex flex-wrap gap-2">
+                <div
+                    class="grid grid-cols-1 gap-2 @min-[36rem]:grid-cols-2 @min-[54rem]:grid-cols-3"
+                >
                     <button
                         v-for="ev in userEvents"
                         :key="ev.id"
                         type="button"
-                        class="flex min-w-[140px] flex-1 items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition sm:flex-initial sm:justify-start sm:text-sm"
+                        :aria-pressed="selectedEventId === ev.id"
+                        class="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm font-semibold transition"
                         :class="
                             selectedEventId === ev.id
                                 ? 'border-primary bg-primary/10 text-primary shadow-xs'
@@ -208,11 +267,13 @@ function calculateExpiryStatus(
                         "
                         @click="selectedEventId = ev.id"
                     >
-                        <div class="flex items-center gap-2 truncate">
+                        <div class="flex min-w-0 items-center gap-2">
                             <CalendarDays
                                 class="size-4 shrink-0 text-primary"
                             />
-                            <span class="truncate">{{ ev.display_name }}</span>
+                            <span class="line-clamp-2">{{
+                                ev.display_name
+                            }}</span>
                         </div>
                         <Badge
                             :variant="
@@ -220,12 +281,18 @@ function calculateExpiryStatus(
                                     ? 'default'
                                     : 'secondary'
                             "
-                            class="shrink-0 text-[11px]"
+                            class="max-w-1/2 text-[11px] whitespace-normal"
                         >
                             {{ ev.package.name }}
                         </Badge>
                     </button>
                 </div>
+                <DashboardPagination
+                    v-if="pagination.last_page > 1"
+                    :pagination="pagination"
+                    label="acara"
+                    @change="showEvents"
+                />
             </div>
 
             <!-- Active Event Detail Card -->
@@ -235,7 +302,7 @@ function calculateExpiryStatus(
             >
                 <!-- Event Header Info -->
                 <div
-                    class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-start"
+                    class="flex flex-col justify-between gap-4 border-b border-border pb-5 @min-[56rem]:flex-row @min-[56rem]:items-start"
                 >
                     <div>
                         <div class="flex flex-wrap items-center gap-2">
@@ -278,7 +345,10 @@ function calculateExpiryStatus(
                             </span>
                             <span class="flex items-center gap-1.5">
                                 <Images class="size-3.5 text-primary" />
-                                {{ activeEvent.contributions_count }} foto tamu
+                                {{
+                                    formatCount(activeEvent.contributions_count)
+                                }}
+                                kiriman tamu
                             </span>
                             <span class="flex items-center gap-1.5">
                                 <PackageIcon class="size-3.5 text-primary" />
@@ -289,12 +359,12 @@ function calculateExpiryStatus(
 
                     <!-- Action Buttons: Full width on mobile, neat 2-col for secondary -->
                     <div
-                        class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center"
+                        class="flex w-full flex-col gap-2 @min-[34rem]:w-auto @min-[34rem]:flex-row @min-[34rem]:flex-wrap @min-[34rem]:items-center"
                     >
                         <Button
                             variant="default"
                             size="sm"
-                            class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                            class="h-11 w-full justify-center @min-[34rem]:w-auto"
                             as-child
                         >
                             <Link :href="`/my-events/${activeEvent.id}`">
@@ -303,12 +373,13 @@ function calculateExpiryStatus(
                             </Link>
                         </Button>
                         <div
-                            class="grid grid-cols-2 gap-2 sm:flex sm:items-center"
+                            v-if="activeEvent.gallery_available"
+                            class="grid grid-cols-1 gap-2 @min-[23rem]:grid-cols-2 @min-[34rem]:flex"
                         >
                             <Button
                                 variant="outline"
                                 size="sm"
-                                class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                                class="h-11 w-full justify-center @min-[34rem]:w-auto"
                                 @click="qrOpen = true"
                             >
                                 <QrCode class="mr-1.5 size-3.5" />
@@ -317,7 +388,7 @@ function calculateExpiryStatus(
                             <Button
                                 variant="outline"
                                 size="sm"
-                                class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                                class="h-11 w-full justify-center @min-[34rem]:w-auto"
                                 as-child
                             >
                                 <a
@@ -335,7 +406,7 @@ function calculateExpiryStatus(
 
                 <!-- 4 Key Metrics Grid -->
                 <div
-                    class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
+                    class="mt-5 grid grid-cols-2 gap-2.5 sm:gap-3 @min-[43rem]:grid-cols-4"
                 >
                     <!-- Masa Aktif & Expired Date -->
                     <div
@@ -513,7 +584,7 @@ function calculateExpiryStatus(
                 <!-- Fasilitas Yang Didapatkan -->
                 <div class="mt-6 border-t border-border pt-5">
                     <div
-                        class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                        class="flex flex-col gap-3 @min-[40rem]:flex-row @min-[40rem]:items-center @min-[40rem]:justify-between"
                     >
                         <div>
                             <h3 class="text-sm font-bold text-foreground">
@@ -521,14 +592,19 @@ function calculateExpiryStatus(
                                 {{ activeEvent.package.name }}:
                             </h3>
                             <p class="mt-0.5 text-xs text-muted-foreground">
-                                Seluruh fasilitas berikut aktif untuk acara
-                                {{ activeEvent.display_name }}.
+                                {{
+                                    activeEvent.gallery_available
+                                        ? 'Fasilitas paket untuk ' +
+                                          activeEvent.display_name +
+                                          '.'
+                                        : 'Masa aktif galeri sudah berakhir. Tautan album dan unduhan tidak tersedia.'
+                                }}
                             </p>
                         </div>
                         <Button
                             variant="outline"
                             size="sm"
-                            class="h-9 w-full shrink-0 justify-center sm:w-auto"
+                            class="h-11 w-full shrink-0 justify-center @min-[40rem]:w-auto"
                             as-child
                         >
                             <Link href="/my-packages">
@@ -556,7 +632,7 @@ function calculateExpiryStatus(
         </template>
 
         <QrCardModal
-            v-if="activeEvent"
+            v-if="activeEvent?.gallery_available"
             :open="qrOpen"
             :url="activeEvent.guest_url || `/e/${activeEvent.slug}`"
             :party-one-name="activeEvent.party_one_name"

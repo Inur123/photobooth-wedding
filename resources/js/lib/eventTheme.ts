@@ -30,7 +30,7 @@ function mix(a: string, b: string, weight: number): string {
         .join('')}`;
 }
 
-export function eventTheme(event: GuestEvent): CSSProperties {
+export function eventTheme(event: Pick<GuestEvent, 'colors'>): CSSProperties {
     const valid = (value: string, fallback: string) =>
         /^#[\da-f]{6}$/i.test(value) ? value : fallback;
     const background = valid(event.colors.neutral, '#f8f6f2');
@@ -89,7 +89,9 @@ export function eventTheme(event: GuestEvent): CSSProperties {
     };
 }
 
-export function eventName(event: GuestEvent): string {
+export function eventName(
+    event: Pick<GuestEvent, 'party_one_name' | 'party_two_name'>,
+): string {
     return [event.party_one_name, event.party_two_name]
         .filter(Boolean)
         .join(' & ');

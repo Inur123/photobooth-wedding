@@ -55,8 +55,6 @@ class PackageSeeder extends Seeder
             ],
         ];
 
-        Package::query()->whereNotIn('slug', array_column($packages, 'slug'))->delete();
-
         foreach ($packages as $i => $package) {
             Package::updateOrCreate(['slug' => $package['slug']], $package + ['sort_order' => $i]);
         }

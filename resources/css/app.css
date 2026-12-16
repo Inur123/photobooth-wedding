@@ -5,10 +5,95 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
+.dashboard-content [role='switch'] {
+    transition-property: background-color, box-shadow;
+}
+
+@media (width < 48rem), (pointer: coarse) {
+    .dashboard-content {
+        :is(button, a, input) {
+            min-height: 2.75rem;
+            min-width: 2.75rem;
+        }
+
+        /* Enlarge the tap target while keeping the track aligned with its thumb. */
+        [role='switch'] {
+            border-block-width: 0.8125rem;
+            border-inline-width: 0.4375rem;
+            border-radius: 1rem / 1.375rem;
+            background-clip: padding-box;
+
+            [data-slot='switch-thumb'] {
+                background-color: white;
+                box-shadow: 0 0 0 1px rgb(0 0 0 / 12%);
+            }
+        }
+    }
+}
+
+/* Keep each record and its actions together when the sidebar leaves too little room for columns. */
+.admin-table td:nth-child(2) {
+    overflow-wrap: anywhere;
+}
+
+@container (width < 60rem) {
+    .admin-table {
+        display: block;
+
+        thead {
+            @apply sr-only;
+        }
+
+        tbody {
+            display: block;
+        }
+
+        tbody tr {
+            @apply grid grid-cols-2 gap-x-3 gap-y-3 p-4;
+        }
+
+        td {
+            @apply min-w-0 p-0;
+        }
+
+        td:not([data-label]) {
+            grid-column: 1 / -1;
+        }
+
+        td:first-child:not([colspan]) {
+            @apply sr-only;
+        }
+
+        td[data-label]::before {
+            @apply mb-1 block text-xs text-muted-foreground;
+            content: attr(data-label);
+        }
+
+        td:last-child:not([colspan]) > div {
+            @apply justify-start border-t pt-3;
+        }
+
+        td:last-child :is(a, button) {
+            @apply h-11 w-auto min-w-11 gap-1.5 px-2 text-xs;
+        }
+    }
+}
+
+@container (38rem <= width < 60rem) {
+    .admin-table tbody tr {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
 /* titip.moment uses one light theme. */
 
 /* titip.moment brand tokens */
 @theme {
+    --font-hand: 'Caveat', 'Segoe Print', cursive;
+    --color-paper: #fbf8f1;
+    --color-print: #26221f;
+    --color-stamp: #c62620;
+    --color-pencil: #655d56;
     --font-display: 'Playfair Display', Georgia, serif;
     --font-mono: 'DM Mono', ui-monospace, monospace;
 
@@ -293,42 +378,4 @@ html {
     box-shadow:
         0 16px 36px -8px rgba(174, 47, 52, 0.08),
         0 4px 12px rgba(0, 0, 0, 0.03);
-}
-
-.photostrip-shadow {
-    box-shadow:
-        0 20px 40px -10px rgba(40, 20, 20, 0.18),
-        0 2px 6px rgba(0, 0, 0, 0.06);
-}
-
-.sticker-badge {
-    box-shadow: 0 4px 12px rgba(255, 107, 107, 0.25);
-}
-
-@keyframes float-slow {
-    0%,
-    100% {
-        transform: translateY(0px) rotate(3deg);
-    }
-    50% {
-        transform: translateY(-8px) rotate(4.5deg);
-    }
-}
-
-@keyframes float-reverse {
-    0%,
-    100% {
-        transform: translateY(0px) rotate(-4deg);
-    }
-    50% {
-        transform: translateY(-10px) rotate(-2deg);
-    }
-}
-
-.animate-float {
-    animation: float-slow 5s ease-in-out infinite;
-}
-
-.animate-float-rev {
-    animation: float-reverse 6s ease-in-out infinite;
 }

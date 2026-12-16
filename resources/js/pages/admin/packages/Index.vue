@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatCount } from '@/lib/utils';
 import { Head, Link } from '@inertiajs/vue3';
 import { Check, Pencil, X } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
@@ -59,8 +60,8 @@ const rupiah = (n: number) =>
                 </p>
             </div>
             <Badge variant="secondary" class="w-fit">
-                {{ packages.filter((p) => p.is_active).length }} aktif dari
-                {{ packages.length }} paket
+                {{ formatCount(packages.filter((p) => p.is_active).length) }}
+                aktif dari {{ formatCount(packages.length) }} paket
             </Badge>
         </header>
 
@@ -72,7 +73,7 @@ const rupiah = (n: number) =>
                 Belum ada paket terdaftar
             </p>
             <p class="mt-1 text-sm text-muted-foreground">
-                Jalankan seeder database untuk memuat daftar paket standar.
+                Daftar paket akan muncul di sini setelah tersedia.
             </p>
         </div>
 
@@ -231,7 +232,7 @@ const rupiah = (n: number) =>
                             <dd
                                 class="mt-0.5 text-sm font-semibold text-foreground"
                             >
-                                {{ pkg.events_count ?? 0 }} acara
+                                {{ formatCount(pkg.events_count ?? 0) }} acara
                             </dd>
                         </div>
                     </dl>

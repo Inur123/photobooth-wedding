@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Head, Link, router, usePoll, InfiniteScroll } from '@inertiajs/vue3';
+import { formatCount } from '@/lib/utils';
+import { Head, Link, router, InfiniteScroll } from '@inertiajs/vue3';
 import {
     AudioLines,
     BookOpen,
@@ -16,13 +17,15 @@ import {
     Share2,
     X,
 } from '@lucide/vue';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import ContributionCard from '@/components/event/ContributionCard.vue';
 import ContributionSkeleton from '@/components/event/ContributionSkeleton.vue';
 import ContributionComposer from '@/components/event/ContributionComposer.vue';
 import EventCover from '@/components/event/EventCover.vue';
-import { getEcho } from '@/lib/echo';
+import GalleryImage from '@/components/event/GalleryImage.vue';
+import { useEventNavigation } from '@/composables/useEventNavigation';
+import { useEventUpdates } from '@/composables/useEventUpdates';
 import {
     Dialog,
     DialogClose,
@@ -32,214 +35,42 @@ import {
 } from '@/components/ui/dialog';
 import { Toaster } from '@/components/ui/sonner';
 import { eventDate, eventName, eventTheme, initials } from '@/lib/eventTheme';
-import type {
-    ContributionType,
-    GuestAlbumTab,
-    GuestContribution,
-    GuestExperienceProps,
-    GuestSection,
-    PaginatedContributions,
-} from '@/types/event';
+import type { GuestContribution, GuestExperienceProps } from '@/types/event';
 import '../../../css/event-experience.css';
 
 const props = defineProps<GuestExperienceProps>();
 const hasVideo = computed(() =>
     props.event.capabilities.types.includes('video'),
 );
-const entered = computed(() => props.navigation.section !== 'cover');
-const activeTab = computed(() =>
-    props.navigation.tab === 'reels' && !hasVideo.value
-        ? 'album'
-        : props.navigation.tab,
-);
-const albumView = ref<'feed' | 'grid'>(props.navigation.view ?? 'feed');
-const noteFilter = ref<'all' | 'wish' | 'voice'>(
-    props.navigation.filter ?? 'all',
-);
-
-watch(
-    () => props.navigation.view,
-    (val) => {
-        if (val) albumView.value = val;
-    },
-);
-
-watch(
-    () => props.navigation.filter,
-    (val) => {
-        if (val) noteFilter.value = val;
-    },
-);
-const composing = computed(() => props.navigation.section === 'titip');
-const isOpen = ref(props.isOpen);
+const {
+    activeTab,
+    albumView,
+    noteFilter,
+    composing,
+    entered,
+    tabPaths,
+    sectionUrl,
+    setAlbumView,
+    setNoteFilter,
+    openAlbum,
+    openComposer,
+    closeComposer,
+} = useEventNavigation(props);
 watch(
     () => props.isOpen,
     (val) => {
-        isOpen.value = val;
+        if (!val) toast.info('Acara sudah ditutup untuk kiriman baru.');
     },
 );
 const selectedPhoto = ref<GuestContribution | null>(null);
 const refreshing = ref(false);
 const refreshError = ref(false);
-const titleRef = ref<HTMLElement | null>(null);
 const styles = computed(() => eventTheme(props.event));
 const title = computed(() => eventName(props.event));
 
-const realtimeItems = ref<GuestContribution[]>([]);
-const deletedIds = ref<Set<string>>(new Set());
-
-// Normalisasi contributions — gabungkan data dari props dan kiriman real-time via Reverb WebSocket,
-// sekaligus deduplikasi berdasarkan id agar foto/video/catatan baru muncul instan tanpa jeda.
-const contributionsList = computed<GuestContribution[]>(() => {
-    const c = props.contributions;
-    const raw = Array.isArray(c)
-        ? [...c]
-        : [...((c as PaginatedContributions | null)?.data ?? [])];
-
-    const combined = [...realtimeItems.value, ...raw];
-    const seen = new Set<string>();
-    const list: GuestContribution[] = [];
-
-    for (const item of combined) {
-        if (deletedIds.value.has(item.id)) continue;
-        if (seen.has(item.id)) continue;
-        if (item.visibility === 'private' && !props.canViewPrivate) continue;
-        seen.add(item.id);
-        list.push(item);
-    }
-
-    // Urutkan kiriman terbaru selalu di paling atas (LIFO / latest created_at first)
-    list.sort((a, b) => {
-        const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        if (timeA !== timeB) {
-            return timeB - timeA;
-        }
-        return (b.id || '').localeCompare(a.id || '');
-    });
-
-    return list;
-});
-
-// Bersihkan item realtime yang sudah disinkronkan ke props dari server
-watch(
-    () => props.contributions,
-    (newVal) => {
-        if (!newVal) return;
-        const incoming = Array.isArray(newVal)
-            ? newVal
-            : ((newVal as PaginatedContributions).data ?? []);
-        const incomingIds = new Set(incoming.map((i) => i.id));
-        realtimeItems.value = realtimeItems.value.filter(
-            (item) => !incomingIds.has(item.id),
-        );
-    },
-    { deep: true },
-);
-
-onMounted(() => {
-    const echo = getEcho();
-    if (!echo) return;
-
-    const channelName = `events.${props.event.slug}`;
-    const channel = echo.channel(channelName);
-
-    channel.listen(
-        '.ContributionCreated',
-        (e: { contribution: GuestContribution }) => {
-            if (!e?.contribution) return;
-            if (
-                e.contribution.visibility === 'private' &&
-                !props.canViewPrivate
-            ) {
-                return;
-            }
-
-            deletedIds.value.delete(e.contribution.id);
-            const existingIdx = realtimeItems.value.findIndex(
-                (item) => item.id === e.contribution.id,
-            );
-            if (existingIdx !== -1) {
-                realtimeItems.value[existingIdx] = e.contribution;
-            } else {
-                realtimeItems.value.unshift(e.contribution);
-            }
-        },
-    );
-
-    channel.listen(
-        '.ContributionUpdated',
-        (e: { contribution: GuestContribution }) => {
-            if (!e?.contribution) return;
-
-            if (e.contribution.is_approved === false && !props.canViewPrivate) {
-                deletedIds.value.add(e.contribution.id);
-                realtimeItems.value = realtimeItems.value.filter(
-                    (item) => item.id !== e.contribution.id,
-                );
-                return;
-            }
-
-            deletedIds.value.delete(e.contribution.id);
-            const existingIdx = realtimeItems.value.findIndex(
-                (item) => item.id === e.contribution.id,
-            );
-            if (existingIdx !== -1) {
-                realtimeItems.value[existingIdx] = e.contribution;
-            } else {
-                realtimeItems.value.unshift(e.contribution);
-            }
-        },
-    );
-
-    channel.listen('.ContributionDeleted', (e: { id: string }) => {
-        if (!e?.id) return;
-        deletedIds.value.add(e.id);
-        realtimeItems.value = realtimeItems.value.filter(
-            (item) => item.id !== e.id,
-        );
-    });
-
-    channel.listen(
-        '.EventStatusUpdated',
-        (e: {
-            event_id: string;
-            slug: string;
-            status: string;
-            is_open: boolean;
-            is_manual_status: boolean;
-        }) => {
-            if (e.slug === props.event.slug) {
-                if (!e.is_open && isOpen.value) {
-                    toast.info(
-                        'Waktu pengiriman momen untuk acara ini telah berakhir.',
-                    );
-                } else if (e.is_open && !isOpen.value) {
-                    toast.success('Pengiriman momen telah dibuka!');
-                }
-                isOpen.value = e.is_open;
-            }
-        },
-    );
-
-    if (typeof window !== 'undefined') {
-        window.addEventListener('popstate', onPopState);
-    }
-});
-
-onUnmounted(() => {
-    const echo = getEcho();
-    if (echo) {
-        echo.leaveChannel(`events.${props.event.slug}`);
-    }
-    if (typeof window !== 'undefined') {
-        window.removeEventListener('popstate', onPopState);
-    }
-});
-const contributionsMeta = computed(() => {
-    const c = props.contributions;
-    if (!c || Array.isArray(c)) return null;
-    return (c as PaginatedContributions).meta ?? null;
+const contributionsList = computed(() => {
+    const data = props.contributions;
+    return Array.isArray(data) ? data : data.data;
 });
 
 const photos = computed(() =>
@@ -293,131 +124,76 @@ const nav = computed(() => [
     { id: 'notes' as const, label: 'Catatan', icon: MessageSquare },
     { id: 'info' as const, label: 'Acara', icon: Info },
 ]);
-const polling = usePoll(
-    15000,
-    {
-        only: ['contributions', 'isOpen', 'canViewGallery', 'canViewPrivate'],
-        onError: () => {
-            refreshError.value = true;
-        },
-        onSuccess: () => {
-            refreshError.value = false;
-        },
-    },
-    { autoStart: false },
-);
+let pendingRefresh = false;
+let disposed = false;
+onBeforeUnmount(() => {
+    disposed = true;
+});
+const canRefresh = () => !disposed && entered.value && !composing.value;
+useEventUpdates(props.event.slug, canRefresh, refresh);
 
-watch(
-    [entered, composing, () => props.canViewGallery],
-    ([opened, writing, allowed]) => {
-        if (opened && !writing && allowed) polling.start();
-        else polling.stop();
-    },
-    { immediate: true },
-);
-
-const tabPaths: Record<GuestAlbumTab, GuestSection> = {
-    album: 'album',
-    reels: 'reels',
-    notes: 'catatan',
-    info: 'acara',
-};
-
-function sectionUrl(
-    section: GuestSection,
-    view = albumView.value,
-    filter = noteFilter.value,
-) {
-    const base = props.ownerToken
-        ? `/e/${props.event.slug}/owner/${props.ownerToken}`
-        : `/e/${props.event.slug}`;
-    if (section === 'cover') return base;
-    const query = new URLSearchParams();
-    const destination =
-        section === 'titip' ? tabPaths[activeTab.value] : section;
-    if (section === 'titip') query.set('from', destination);
-    if (destination === 'album' && view === 'grid') query.set('view', view);
-    if (destination === 'catatan' && filter !== 'all')
-        query.set('filter', filter);
-    const queryString = query.toString();
-    return `${base}/${section}${queryString ? `?${queryString}` : ''}`;
-}
-
-function navigate(url: string, replace = false, preserveScroll = false) {
-    router.get(url, {}, { preserveState: true, preserveScroll, replace });
-}
-
-function onPopState() {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const filter = params.get('filter');
-    if (filter === 'wish' || filter === 'voice' || filter === 'all') {
-        noteFilter.value = filter;
+function refresh(force = false) {
+    if (!canRefresh()) return;
+    if (refreshing.value) {
+        pendingRefresh = true;
+        return;
     }
-    const view = params.get('view');
-    if (view === 'grid' || view === 'feed') {
-        albumView.value = view;
-    }
-}
-
-function setAlbumView(view: 'feed' | 'grid') {
-    albumView.value = view;
-    if (typeof window !== 'undefined') {
-        const url = sectionUrl('album', view, noteFilter.value);
-        window.history.replaceState(window.history.state, '', url);
-    }
-}
-
-function setNoteFilter(filter: 'all' | 'wish' | 'voice') {
-    noteFilter.value = filter;
-    if (typeof window !== 'undefined') {
-        const url = sectionUrl('catatan', albumView.value, filter);
-        window.history.replaceState(window.history.state, '', url);
-    }
-}
-
-function openAlbum() {
-    router.get(
-        sectionUrl('album'),
-        {},
-        {
-            preserveState: true,
-            onSuccess: async () => {
-                await nextTick();
-                titleRef.value?.focus({ preventScroll: true });
-            },
-        },
-    );
-}
-
-function openComposer() {
-    navigate(sectionUrl('titip'), false, true);
-}
-
-function closeComposer() {
-    navigate(sectionUrl(tabPaths[activeTab.value]), true, true);
-}
-
-function refresh() {
+    pendingRefresh = false;
+    const entries = contributionsList.value;
+    const compare = !force && entries.length > 150;
+    const tab = activeTab.value;
+    const filter = noteFilter.value;
+    let changed = false;
     refreshing.value = true;
     router.reload({
-        only: ['contributions', 'isOpen', 'canViewGallery', 'canViewPrivate'],
+        reset: compare ? [] : ['contributions'],
+        headers: {
+            'X-Gallery-Window': String(entries.length),
+            ...(tab === 'album' && albumView.value === 'grid'
+                ? {
+                      'X-Gallery-Known': entries
+                          .slice(0, 15)
+                          .map((entry) => entry.id)
+                          .join(','),
+                  }
+                : {}),
+        },
+        only: [
+            'event',
+            'totalContributions',
+            compare ? 'galleryIds' : 'contributions',
+            'isOpen',
+            'canViewGallery',
+            'canViewPrivate',
+        ],
         onSuccess: () => {
+            if (tab !== activeTab.value || filter !== noteFilter.value) return;
             refreshError.value = false;
+            if (compare) {
+                const ids = props.galleryIds ?? [];
+                changed =
+                    ids.length !== entries.length ||
+                    ids.some((id, i) => id !== entries[i].id);
+                if (changed) selectedPhoto.value = null;
+                return;
+            }
+            if (
+                selectedPhoto.value &&
+                !contributionsList.value.some(
+                    (item) => item.id === selectedPhoto.value?.id,
+                )
+            )
+                selectedPhoto.value = null;
         },
         onError: () => {
             refreshError.value = true;
         },
         onFinish: () => {
             refreshing.value = false;
+            if ((changed || pendingRefresh) && !document.hidden)
+                refresh(changed);
         },
     });
-}
-
-function sent(type: ContributionType) {
-    const section =
-        type === 'photo' ? 'album' : type === 'video' ? 'reels' : 'catatan';
-    navigate(sectionUrl(section, albumView.value, 'all'), true);
 }
 
 async function share() {
@@ -503,8 +279,8 @@ async function share() {
                         <MapPin aria-hidden="true" />{{ event.venue }}
                     </p>
                     <p class="album-sidebar-note">
-                        <template v-if="event.notes">{{
-                            event.notes
+                        <template v-if="event.welcome_message">{{
+                            event.welcome_message
                         }}</template>
                         <template v-else
                             >Hari ini lewat sekali.<br />Kenangannya tinggal di
@@ -594,13 +370,13 @@ async function share() {
                                     <dt><MapPin aria-hidden="true" />Tempat</dt>
                                     <dd>{{ event.venue }}</dd>
                                 </div>
-                                <div v-if="event.notes">
+                                <div v-if="event.welcome_message">
                                     <dt>
                                         <Heart aria-hidden="true" />Pesan
                                         Sambutan
                                     </dt>
                                     <dd class="info-notes-text">
-                                        {{ event.notes }}
+                                        {{ event.welcome_message }}
                                     </dd>
                                 </div>
                                 <div>
@@ -626,6 +402,15 @@ async function share() {
                             </button>
                         </article>
                     </template>
+                    <div
+                        v-else-if="!event.gallery_available"
+                        class="album-empty"
+                    >
+                        <h2>Masa aktif galeri sudah berakhir.</h2>
+                        <p>
+                            Hubungi pemilik acara untuk informasi lebih lanjut.
+                        </p>
+                    </div>
                     <div v-else-if="!canViewGallery" class="album-empty">
                         <LockKeyhole class="empty-icon" aria-hidden="true" />
                         <h2>Kenangan untuk pemilik acara.</h2>
@@ -647,10 +432,10 @@ async function share() {
                             <p aria-live="polite">
                                 {{
                                     activeTab === 'album'
-                                        ? `${photos.length} foto`
+                                        ? `${formatCount(totalContributions)} foto`
                                         : activeTab === 'reels'
-                                          ? `${reels.length} video`
-                                          : `${filtered.length} catatan`
+                                          ? `${formatCount(totalContributions)} video`
+                                          : `${formatCount(totalContributions)} catatan`
                                 }}
                             </p>
                             <div
@@ -711,7 +496,7 @@ async function share() {
                             <button
                                 type="button"
                                 class="event-text-button"
-                                @click="refresh"
+                                @click="refresh()"
                             >
                                 Coba lagi
                             </button>
@@ -758,11 +543,14 @@ async function share() {
                                 <Camera aria-hidden="true" />Titipkan momen
                             </button>
                         </div>
-                        <div
+                        <InfiniteScroll
                             v-else-if="
                                 activeTab === 'album' && albumView === 'grid'
                             "
                             class="photo-grid"
+                            data="contributions"
+                            preserve-url
+                            only-next
                         >
                             <button
                                 v-for="photo in photos"
@@ -776,13 +564,14 @@ async function share() {
                                 :aria-label="`Lihat foto dari ${photo.guest_name || 'seorang tamu'}`"
                                 @click="selectedPhoto = photo"
                             >
-                                <img
+                                <GalleryImage
                                     v-if="photo.file_url"
-                                    :src="photo.file_url"
+                                    :url="photo.file_url"
+                                    :thumbnail="photo.thumbnail_url"
+                                    :preview="photo.grid_preview"
                                     :alt="`Foto dari ${photo.guest_name || 'seorang tamu'}`"
                                     width="400"
                                     height="400"
-                                    loading="lazy"
                                 /><span
                                     v-if="photo.layout && photo.layout > 1"
                                     class="photo-layout-tag"
@@ -791,7 +580,15 @@ async function share() {
                                     }}</span
                                 >
                             </button>
-                        </div>
+                            <template #loading>
+                                <p
+                                    role="status"
+                                    class="col-span-full py-3 text-center text-sm"
+                                >
+                                    Memuat foto berikutnya…
+                                </p>
+                            </template>
+                        </InfiniteScroll>
                         <div
                             v-else
                             :key="`${activeTab}-${noteFilter}`"
@@ -802,8 +599,7 @@ async function share() {
                                 class="contribution-items-flow"
                                 :data="'contributions'"
                                 :only-next="true"
-                                @start="polling.stop()"
-                                @end="polling.start()"
+                                preserve-url
                             >
                                 <template #default>
                                     <ContributionCard
@@ -897,7 +693,8 @@ async function share() {
             v-if="composing && isOpen"
             :event="event"
             @close="closeComposer"
-            @sent="sent"
+            :owner-view="ownerView"
+            :view="albumView"
         />
         <Dialog
             :open="!!selectedPhoto"

@@ -11,6 +11,7 @@ Route::middleware(['auth', 'verified', 'admin'])
         Route::redirect('/admin', '/dashboard');
 
         // Events
+        Route::get('events/clients', [AdminEventController::class, 'clients'])->name('events.clients');
         Route::patch('events/{event}/status', [AdminEventController::class, 'toggleStatus'])->name('events.status');
         Route::resource('events', AdminEventController::class)->except(['show']);
 

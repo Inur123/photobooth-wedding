@@ -4,6 +4,7 @@ namespace App\Rules;
 
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Translation\PotentiallyTranslatedString;
 
@@ -16,7 +17,7 @@ class TurnstileRule implements ValidationRule
      */
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
-        $secretKey = (string) config('services.turnstile.secret_key');
+        $secretKey = Config::string('services.turnstile.secret_key');
 
         // Jika Turnstile tidak dikonfigurasi, lewati verifikasi
         if ($secretKey === '') {
@@ -24,16 +25,7 @@ class TurnstileRule implements ValidationRule
         }
 
         if (empty($value) || ! is_string($value)) {
-            $fail('Verifikasi keamanan Cloudflare Turnstile wajib dilengkapi.');
-
-            return;
-        }
-
-        // Penanganan ramah offline saat menjalankan unit/feature test
-        if (app()->environment('testing')) {
-            if ($value === 'invalid-token' || $value === 'fail') {
-                $fail('Verifikasi keamanan Cloudflare Turnstile gagal. Silakan coba lagi.');
-            }
+            $fail('Selesaikan verifikasi keamanan terlebih dahulu.');
 
             return;
         }
@@ -48,10 +40,10 @@ class TurnstileRule implements ValidationRule
                 ]);
 
             if (! $response->successful() || $response->json('success') !== true) {
-                $fail('Verifikasi keamanan Cloudflare Turnstile gagal. Silakan coba lagi.');
+                $fail('Verifikasi keamanan belum berhasil. Silakan coba lagi.');
             }
         } catch (\Throwable) {
-            $fail('Gagal menghubungi server verifikasi Cloudflare. Silakan coba lagi.');
+            $fail('Verifikasi belum tersedia. Silakan coba lagi sebentar lagi.');
         }
     }
 }

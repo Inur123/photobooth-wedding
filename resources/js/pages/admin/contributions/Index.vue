@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import { formatCount } from '@/lib/utils';
+import DashboardPagination, {
+    type PageInfo,
+} from '@/components/DashboardPagination.vue';
+import { Input } from '@/components/ui/input';
+import { useDebounceFn } from '@vueuse/core';
+import { index } from '@/routes/contributions';
 import { Head, router } from '@inertiajs/vue3';
 import {
     ArrowLeft,
@@ -10,7 +17,7 @@ import {
     MapPin,
     Trash2,
 } from '@lucide/vue';
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -44,27 +51,19 @@ type ContributionRow = {
     guest_name: string | null;
     is_approved: boolean;
     file_url: string | null;
+    thumbnail_url: string | null;
     visibility: 'public' | 'private';
     message: string | null;
     created_at: string;
-    event: {
-        id: string;
-        party_one_name: string;
-        party_two_name: string | null;
-        slug: string;
-    } | null;
 };
 
 const props = defineProps<{
+    search: string;
     events?: EventCardItem[];
     selectedEventId?: string | null;
-    contributions: {
-        data: ContributionRow[];
-        current_page: number;
-        last_page: number;
-        total: number;
-        links: Array<{ url: string | null; label: string; active: boolean }>;
-    };
+    pagination: PageInfo | null;
+    eventPage: number;
+    contributions?: PageInfo & { data: ContributionRow[] };
     filter?: string;
     counts?: {
         all: number;
@@ -73,14 +72,16 @@ const props = defineProps<{
     };
 }>();
 
-const activeFilter = ref(props.filter || 'all');
+const searchQuery = ref(props.search);
+const searchEvents = useDebounceFn(() => {
+    router.get(
+        index.url(),
+        { search: searchQuery.value.trim() || undefined },
+        { replace: true, preserveState: true, preserveScroll: true },
+    );
+}, 300);
 
-watch(
-    () => props.filter,
-    (val) => {
-        activeFilter.value = val || 'all';
-    },
-);
+const activeFilter = computed(() => props.filter ?? 'all');
 
 const selectedEvent = computed(
     () => props.events?.find((ev) => ev.id === props.selectedEventId) ?? null,
@@ -114,11 +115,11 @@ const filterTabs = computed(() => [
     {
         key: 'all',
         label: 'Semua Kiriman',
-        count: props.counts?.all ?? props.contributions.total,
+        count: props.counts?.all ?? props.contributions?.total ?? 0,
     },
     {
         key: 'approved',
-        label: 'Tampil di Galeri',
+        label: 'Disetujui',
         count: props.counts?.approved ?? 0,
     },
     {
@@ -128,27 +129,21 @@ const filterTabs = computed(() => [
     },
 ]);
 
-function selectEvent(eventId: string) {
-    router.get(
-        '/contributions',
-        { event: eventId, filter: 'all' },
-        { preserveState: true },
-    );
+function showEvents(page: number) {
+    router.get(index.url(), { search: props.search || undefined, page });
 }
 
-function backToEventList() {
-    router.get('/contributions', {}, { preserveState: true });
-}
-
-function setFilter(f: string) {
-    activeFilter.value = f;
+function showContributions(event: string, filter = 'all', page = 1) {
     router.get(
-        '/contributions',
+        index.url(),
         {
-            ...(props.selectedEventId ? { event: props.selectedEventId } : {}),
-            filter: f,
+            event,
+            filter,
+            page,
+            search: props.search || undefined,
+            eventPage: props.eventPage,
         },
-        { preserveState: true, replace: true },
+        { replace: Boolean(props.selectedEventId) },
     );
 }
 
@@ -168,7 +163,7 @@ function destroy(id: string) {
 <template>
     <Head title="Moderasi Kiriman" />
 
-    <div class="flex flex-col gap-5 p-3.5 pb-28 sm:p-6 sm:pb-8">
+    <div class="@container flex flex-col gap-5 p-4 wrap-anywhere sm:p-6">
         <!-- TAMPILAN 1: DAFTAR CARD ACARA (Saat belum memilih acara) -->
         <template v-if="!selectedEventId">
             <header>
@@ -181,16 +176,24 @@ function destroy(id: string) {
                 </p>
             </header>
 
+            <Input
+                v-model="searchQuery"
+                type="search"
+                aria-label="Cari acara"
+                placeholder="Cari acara atau lokasi"
+                class="max-w-md"
+                @input="searchEvents()"
+            />
             <div
                 v-if="events && events.length > 0"
-                class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                class="grid grid-cols-1 gap-4 @min-[39rem]:grid-cols-2 @min-[60rem]:grid-cols-3"
             >
                 <button
                     v-for="ev in events"
                     :key="ev.id"
                     type="button"
                     class="group flex flex-col justify-between rounded-2xl border border-border bg-card p-5 text-left shadow-xs transition hover:border-primary/40 hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    @click="selectEvent(ev.id)"
+                    @click="showContributions(ev.id)"
                 >
                     <div>
                         <div class="flex items-start justify-between gap-3">
@@ -215,7 +218,7 @@ function destroy(id: string) {
                                 </div>
                                 <div class="min-w-0">
                                     <h2
-                                        class="notranslate truncate text-base font-bold text-foreground group-hover:text-primary"
+                                        class="notranslate line-clamp-2 text-base font-bold text-foreground group-hover:text-primary"
                                         translate="no"
                                     >
                                         {{ ev.party_one_name }}
@@ -275,16 +278,17 @@ function destroy(id: string) {
                     >
                         <div class="flex flex-wrap items-center gap-2 text-xs">
                             <Badge variant="secondary" class="font-semibold">
-                                {{ ev.total_count }} Kiriman
+                                {{ formatCount(ev.total_count) }} Kiriman
                             </Badge>
                             <span class="text-muted-foreground">
-                                {{ ev.approved_count }} tampil
+                                {{ formatCount(ev.approved_count) }} disetujui
                             </span>
                             <span
                                 v-if="ev.hidden_count > 0"
                                 class="font-medium text-destructive"
                             >
-                                · {{ ev.hidden_count }} disembunyikan
+                                ·
+                                {{ formatCount(ev.hidden_count) }} disembunyikan
                             </span>
                         </div>
 
@@ -305,17 +309,27 @@ function destroy(id: string) {
                     aria-hidden="true"
                 />
                 <p class="mt-3 text-sm font-medium text-foreground">
-                    Belum ada acara yang dibuat
+                    {{
+                        search
+                            ? 'Acara tidak ditemukan'
+                            : 'Belum ada acara yang dibuat'
+                    }}
                 </p>
-                <p class="mt-1 text-xs text-muted-foreground">
+                <p v-if="!search" class="mt-1 text-xs text-muted-foreground">
                     Buat acara terlebih dahulu untuk mulai menerima kiriman
                     tamu.
                 </p>
             </div>
+            <DashboardPagination
+                v-if="pagination"
+                :pagination="pagination"
+                label="acara"
+                @change="showEvents"
+            />
         </template>
 
         <!-- TAMPILAN 2: DAFTAR KIRIMAN UNTUK ACARA YANG DIPILIH -->
-        <template v-else>
+        <template v-else-if="contributions">
             <header
                 class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
             >
@@ -325,7 +339,7 @@ function destroy(id: string) {
                         variant="ghost"
                         size="sm"
                         class="mb-1 -ml-2 h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        @click="backToEventList"
+                        @click="showEvents(eventPage)"
                     >
                         <ArrowLeft class="mr-1.5 size-3.5" aria-hidden="true" />
                         Kembali ke Daftar Acara
@@ -351,7 +365,7 @@ function destroy(id: string) {
 
             <!-- Filter Tabs -->
             <div
-                class="no-scrollbar -mx-3.5 flex items-center gap-1.5 overflow-x-auto border-b border-border/70 px-3.5 pb-2 sm:mx-0 sm:flex-wrap sm:px-0"
+                class="flex flex-wrap items-center gap-2 border-b border-border/70 pb-3"
                 role="tablist"
                 aria-label="Filter status kiriman"
             >
@@ -363,10 +377,10 @@ function destroy(id: string) {
                     :aria-selected="activeFilter === tab.key"
                     :variant="activeFilter === tab.key ? 'default' : 'outline'"
                     size="sm"
-                    class="h-8 shrink-0 rounded-full px-3 text-xs font-medium sm:text-sm"
-                    @click="setFilter(tab.key)"
+                    class="h-10 rounded-full px-3 text-xs font-medium @min-[40rem]:text-sm"
+                    @click="showContributions(selectedEventId, tab.key)"
                 >
-                    {{ tab.label }} ({{ tab.count }})
+                    {{ tab.label }} ({{ formatCount(tab.count) }})
                 </Button>
             </div>
 
@@ -377,7 +391,7 @@ function destroy(id: string) {
                     <div
                         v-for="c in contributions.data"
                         :key="c.id"
-                        class="flex flex-col gap-3.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+                        class="flex flex-col gap-3.5 p-3.5 sm:p-5 @min-[43rem]:flex-row @min-[43rem]:items-center @min-[43rem]:justify-between"
                     >
                         <div
                             class="flex min-w-0 flex-1 items-start gap-3 sm:gap-4"
@@ -389,7 +403,8 @@ function destroy(id: string) {
                                 class="shrink-0 overflow-hidden rounded-xl border border-border bg-muted"
                             >
                                 <img
-                                    :src="c.file_url"
+                                    :src="c.thumbnail_url || c.file_url"
+                                    loading="lazy"
                                     :alt="`Foto kiriman ${c.guest_name || 'Tamu'}`"
                                     width="56"
                                     height="56"
@@ -444,7 +459,7 @@ function destroy(id: string) {
 
                                 <p
                                     v-if="c.message"
-                                    class="mt-1 line-clamp-2 text-xs text-muted-foreground sm:text-sm"
+                                    class="mt-1 text-sm whitespace-pre-line text-muted-foreground"
                                 >
                                     {{ c.message }}
                                 </p>
@@ -461,7 +476,7 @@ function destroy(id: string) {
                                         v-if="c.file_url"
                                         :href="c.file_url"
                                         target="_blank"
-                                        class="font-medium text-foreground underline underline-offset-4"
+                                        class="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-4"
                                     >
                                         Lihat Berkas Media
                                     </a>
@@ -470,28 +485,32 @@ function destroy(id: string) {
                         </div>
 
                         <div
-                            class="flex items-center gap-2 border-t border-border/40 pt-2 sm:shrink-0 sm:border-0 sm:pt-0"
+                            class="flex items-center gap-2 border-t border-border/40 pt-2 @min-[43rem]:shrink-0 @min-[43rem]:border-0 @min-[43rem]:pt-0"
                         >
                             <Button
                                 v-if="!c.is_approved"
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                class="h-8 flex-1 text-xs sm:flex-initial"
+                                class="h-10 flex-1 text-xs @min-[43rem]:flex-initial"
                                 @click="approve(c.id)"
                             >
                                 <Check
                                     class="mr-1.5 size-3.5"
                                     aria-hidden="true"
                                 />
-                                Tampilkan
+                                {{
+                                    c.visibility === 'private'
+                                        ? 'Setujui'
+                                        : 'Tampilkan'
+                                }}
                             </Button>
                             <Button
                                 v-else
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                class="h-8 flex-1 text-xs sm:flex-initial"
+                                class="h-10 flex-1 text-xs @min-[43rem]:flex-initial"
                                 @click="reject(c.id)"
                             >
                                 <EyeOff
@@ -509,7 +528,7 @@ function destroy(id: string) {
                                     type="button"
                                     variant="ghost"
                                     size="sm"
-                                    class="h-8 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                    class="h-10 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                                 >
                                     <Trash2
                                         class="size-3.5 sm:size-4"
@@ -530,16 +549,14 @@ function destroy(id: string) {
                     </div>
                 </div>
 
-                <div
-                    v-if="contributions.last_page > 1"
-                    class="flex items-center justify-between border-t border-border/60 px-5 py-3 text-xs text-muted-foreground sm:text-sm"
-                >
-                    <span>Total {{ contributions.total }} kiriman</span>
-                    <span
-                        >Halaman {{ contributions.current_page }} dari
-                        {{ contributions.last_page }}</span
-                    >
-                </div>
+                <DashboardPagination
+                    class="px-3"
+                    :pagination="contributions"
+                    label="kiriman"
+                    @change="
+                        showContributions(selectedEventId, activeFilter, $event)
+                    "
+                />
             </div>
         </template>
     </div>

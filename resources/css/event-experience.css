@@ -608,14 +608,17 @@
 }
 .post-photo-wrap {
     position: relative;
-    aspect-ratio: 3/4;
     background: var(--event-soft);
 }
 .post-photo {
+    display: block;
     width: 100%;
-    height: 100%;
-    object-fit: contain;
+    height: auto;
     position: relative;
+}
+.post-photo:not([src]),
+.photo-grid-item img:not([src]) {
+    visibility: hidden;
 }
 .media-loading {
     position: absolute;

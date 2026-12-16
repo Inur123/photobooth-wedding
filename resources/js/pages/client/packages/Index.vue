@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatCount } from '@/lib/utils';
 import { Head, Link } from '@inertiajs/vue3';
 import {
     CalendarDays,
@@ -14,6 +15,7 @@ import {
 } from '@lucide/vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { index as events } from '@/routes/client/events';
 
 defineOptions({
     layout: {
@@ -38,6 +40,7 @@ type PackageItem = {
     max_video_seconds: number;
     benefits: string[];
     used_by: string | null;
+    usage_count: number;
 };
 
 defineProps<{
@@ -55,18 +58,17 @@ const formatRupiah = (val: number) =>
 <template>
     <Head title="Paket Layanan" />
 
-    <div class="flex flex-col gap-6 p-4 sm:p-6">
+    <div class="@container flex flex-col gap-6 p-4 wrap-anywhere sm:p-6">
         <!-- Header -->
         <header
-            class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center"
+            class="flex flex-col justify-between gap-4 border-b border-border pb-5 @lg:flex-row @lg:items-center"
         >
             <div>
                 <h1 class="text-2xl font-bold tracking-tight text-foreground">
                     Paket Layanan
                 </h1>
                 <p class="mt-0.5 text-sm text-muted-foreground">
-                    Daftar paket photobooth digital titip.moment yang dibuat dan
-                    disediakan oleh Admin.
+                    Bandingkan harga dan fasilitas untuk setiap acara.
                 </p>
             </div>
             <Button variant="outline" size="sm" as-child>
@@ -78,11 +80,13 @@ const formatRupiah = (val: number) =>
         </header>
 
         <!-- Packages Grid -->
-        <div class="grid gap-6 lg:grid-cols-3">
+        <div
+            class="grid grid-cols-1 gap-4 @min-[40rem]:grid-cols-2 @min-[61rem]:grid-cols-3"
+        >
             <article
                 v-for="pkg in packages"
                 :key="pkg.id"
-                class="flex flex-col justify-between rounded-2xl border bg-card p-6 shadow-xs transition hover:border-primary/40"
+                class="flex min-w-0 flex-col justify-between rounded-2xl border bg-card p-4 shadow-xs transition hover:border-primary/40 @lg:p-5"
                 :class="
                     pkg.used_by
                         ? 'border-primary ring-1 ring-primary'
@@ -91,7 +95,9 @@ const formatRupiah = (val: number) =>
             >
                 <div>
                     <!-- Package Name & Used Badge -->
-                    <div class="flex items-start justify-between gap-2">
+                    <div
+                        class="flex flex-wrap items-start justify-between gap-2"
+                    >
                         <div>
                             <h2 class="text-xl font-bold text-foreground">
                                 Paket {{ pkg.name }}
@@ -128,38 +134,44 @@ const formatRupiah = (val: number) =>
                     <div
                         class="mt-4 space-y-2 rounded-xl border border-border bg-muted/20 p-3.5 text-xs"
                     >
-                        <div class="flex items-center justify-between">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                        >
                             <span
                                 class="flex items-center gap-1.5 text-muted-foreground"
                             >
                                 <Clock class="size-3.5 text-primary" />
-                                Masa Aktif Galeri:
+                                Masa aktif galeri
                             </span>
                             <span class="font-bold text-foreground">
                                 {{ pkg.gallery_days }} Hari
                             </span>
                         </div>
-                        <div class="flex items-center justify-between">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                        >
                             <span
                                 class="flex items-center gap-1.5 text-muted-foreground"
                             >
                                 <Layers class="size-3.5 text-primary" />
-                                Pilihan Layout Foto:
+                                Pose per foto
                             </span>
                             <span class="font-bold text-foreground">
                                 {{
                                     pkg.max_frames <= 1
-                                        ? '1 Pose Berbingkai'
-                                        : `1–${pkg.max_frames} Pose`
+                                        ? '1 pose'
+                                        : `1–${pkg.max_frames} pose`
                                 }}
                             </span>
                         </div>
-                        <div class="flex items-center justify-between">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                        >
                             <span
                                 class="flex items-center gap-1.5 text-muted-foreground"
                             >
                                 <Film class="size-3.5 text-primary" />
-                                Kiriman Video Tamu:
+                                Video tamu
                             </span>
                             <span
                                 class="font-bold"
@@ -176,12 +188,14 @@ const formatRupiah = (val: number) =>
                                 }}
                             </span>
                         </div>
-                        <div class="flex items-center justify-between">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                        >
                             <span
                                 class="flex items-center gap-1.5 text-muted-foreground"
                             >
                                 <Zap class="size-3.5 text-primary" />
-                                Unduh Semua File (ZIP):
+                                Unduh ZIP
                             </span>
                             <span
                                 class="font-bold"
@@ -198,12 +212,14 @@ const formatRupiah = (val: number) =>
                                 }}
                             </span>
                         </div>
-                        <div class="flex items-center justify-between">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                        >
                             <span
                                 class="flex items-center gap-1.5 text-muted-foreground"
                             >
                                 <Palette class="size-3.5 text-primary" />
-                                Tema Warna Custom:
+                                Tema kustom
                             </span>
                             <span
                                 class="font-bold"
@@ -255,17 +271,24 @@ const formatRupiah = (val: number) =>
                             <span class="font-semibold"
                                 >Sedang digunakan pada:</span
                             >
-                            <p class="mt-0.5 truncate font-bold">
+                            <p class="mt-0.5 font-bold">
                                 {{ pkg.used_by }}
+                                <span v-if="pkg.usage_count > 1"
+                                    >dan
+                                    {{ formatCount(pkg.usage_count - 1) }} acara
+                                    lainnya</span
+                                >
                             </p>
                         </div>
                         <Button
                             variant="outline"
                             size="sm"
-                            class="w-full text-xs"
+                            class="min-h-11 w-full text-xs"
                             as-child
                         >
-                            <Link href="/my-events"> Buka di Acara Saya </Link>
+                            <Link :href="events({ query: { paket: pkg.slug } })"
+                                >Buka di Acara Saya</Link
+                            >
                         </Button>
                     </div>
 
@@ -274,9 +297,16 @@ const formatRupiah = (val: number) =>
                         class="text-center text-xs text-muted-foreground"
                     >
                         <p class="mb-2">Tertarik memakai paket ini?</p>
-                        <p class="font-medium text-foreground">
-                            Hubungi Admin untuk Pemesanan / Upgrade
-                        </p>
+                        <Button
+                            variant="outline"
+                            class="h-auto min-h-11 w-full whitespace-normal"
+                            as-child
+                        >
+                            <a
+                                :href="`mailto:kontak@titipmoment.id?subject=${encodeURIComponent('Pemesanan paket ' + pkg.name)}`"
+                                >Tanya paket {{ pkg.name }}</a
+                            >
+                        </Button>
                     </div>
                 </div>
             </article>
@@ -294,13 +324,13 @@ const formatRupiah = (val: number) =>
                 </div>
                 <div>
                     <h3 class="text-sm font-bold text-foreground">
-                        Butuh Informasi Lebih Lanjut Mengenai Paket?
+                        Ada pertanyaan tentang paket?
                     </h3>
-                    <p class="mt-0.5 text-xs text-muted-foreground">
-                        Semua paket dan harga diatur secara transparan oleh
-                        Admin. Hubungi admin kami jika Anda membutuhkan paket
-                        kustom untuk acara pernikahan atau kegiatan kantor Anda.
-                    </p>
+                    <a
+                        class="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4"
+                        href="mailto:kontak@titipmoment.id"
+                        >kontak@titipmoment.id</a
+                    >
                 </div>
             </div>
         </div>

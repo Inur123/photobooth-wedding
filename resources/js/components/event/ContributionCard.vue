@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AudioLines, Camera, Film, MessageSquare, Download } from '@lucide/vue';
 import { computed, ref } from 'vue';
+import GalleryImage from '@/components/event/GalleryImage.vue';
 import { initials } from '@/lib/eventTheme';
 import type { GuestContribution } from '@/types/event';
 
@@ -38,7 +39,8 @@ const typeIcon = computed(
         })[props.contribution.type],
 );
 const imageDimensions = computed(() => {
-    const layout = props.contribution.layout;
+    const { width, height, layout } = props.contribution;
+    if (width && height) return { width, height };
     if (layout === 2) return { width: 900, height: 1800 };
     if (layout === 3) return { width: 900, height: 2400 };
     if (layout === 4) return { width: 1500, height: 1900 };
@@ -98,12 +100,11 @@ const imageDimensions = computed(() => {
             :aria-busy="!loaded"
         >
             <span v-if="!loaded" class="media-loading">Memuat foto…</span>
-            <img
-                :src="contribution.file_url"
+            <GalleryImage
+                :url="contribution.file_url"
                 :alt="`Foto dari ${author} untuk ${eventTitle}`"
                 :width="imageDimensions.width"
                 :height="imageDimensions.height"
-                loading="lazy"
                 class="post-photo"
                 @load="loaded = true"
                 @error="failed = true"
@@ -116,7 +117,7 @@ const imageDimensions = computed(() => {
             controls
             playsinline
             webkit-playsinline
-            preload="metadata"
+            preload="none"
             class="post-reel"
             @error="failed = true"
         >
@@ -137,7 +138,7 @@ const imageDimensions = computed(() => {
             <audio
                 :aria-label="`Voice note dari ${author}`"
                 controls
-                preload="metadata"
+                preload="none"
                 @error="failed = true"
             >
                 <source

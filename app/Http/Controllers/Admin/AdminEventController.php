@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\SaveEvent;
 use App\Events\EventStatusUpdated;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\SaveEventRequest;
 use App\Models\Event;
 use App\Models\Package;
 use App\Models\Theme;
 use App\Models\User;
+use App\Support\MediaRemoval;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -20,12 +24,9 @@ class AdminEventController extends Controller
 {
     public function index(Request $request): Response
     {
-        // Sinkronkan status otomatis semua acara non-manual sebelum ditampilkan
-        Event::syncAllAutomaticStatuses();
-
         $search = $request->string('search')->trim()->toString();
 
-        $query = Event::with(['package:id,name', 'theme:id,name', 'user:id,name,email'])
+        $query = Event::with(['package:id,name,allow_custom_theme,gallery_days', 'theme:id,name', 'user:id,name,email'])
             ->withCount('contributions')
             ->latest();
 
@@ -42,7 +43,12 @@ class AdminEventController extends Controller
             });
         }
 
-        $events = $query->paginate(15)->withQueryString();
+        $events = $this->paginateWithinRange($query->orderByDesc('id'), 15);
+        $events->through(function (Event $event) {
+            $event->syncStatus();
+
+            return [...$event->toArray(), 'status' => $event->displayStatus()->value];
+        });
 
         return Inertia::render('admin/events/Index', [
             'events' => $events,
@@ -50,6 +56,23 @@ class AdminEventController extends Controller
                 'search' => $search,
             ],
         ]);
+    }
+
+    public function clients(Request $request): JsonResponse
+    {
+        $search = $request->string('search')->trim()->toString();
+
+        return response()->json($this->clientOptions($search))->header('Cache-Control', 'private, no-store');
+    }
+
+    /** @return Collection<int, User> */
+    private function clientOptions(string $search = '', ?string $selected = null): Collection
+    {
+        return User::where('is_admin', false)
+            ->when($search !== '', fn ($query) => $query->whereAny(['name', 'email'], 'like', "%{$search}%"))
+            ->when($selected, fn ($query) => $query->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [$selected]))
+            ->orderBy('name')->orderBy('id')->limit(25)
+            ->get(['id', 'name', 'email']);
     }
 
     public function create(): Response
@@ -61,51 +84,22 @@ class AdminEventController extends Controller
             'themes' => Theme::where('is_active', true)
                 ->orderBy('sort_order')
                 ->get(['id', 'name', 'mood', 'primary_color', 'accent_color', 'neutral_color']),
-            'clients' => User::where('is_admin', false)->orderBy('name')->get(['id', 'name', 'email']),
+            'clients' => $this->clientOptions(),
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(SaveEventRequest $request, SaveEvent $save): RedirectResponse
     {
-        $data = $request->validate([
-            'user_id' => ['nullable', 'uuid', 'exists:users,id'],
-            'package_id' => ['required', 'uuid', 'exists:packages,id'],
-            'theme_id' => ['nullable', 'uuid', 'exists:themes,id'],
-            'use_custom_colors' => ['sometimes', 'boolean'],
-            'custom_colors' => ['nullable', 'array'],
-            'custom_colors.primary' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'custom_colors.accent' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'custom_colors.neutral' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'category' => ['required', 'in:wedding,birthday,corporate,other'],
-            'party_one_name' => ['required', 'string', 'max:100'],
-            'party_two_name' => ['nullable', 'string', 'max:100'],
-            'event_date' => ['nullable', 'date'],
-            'venue' => ['nullable', 'string', 'max:200'],
-            'notes' => ['nullable', 'string', 'max:1000'],
-            'gallery_visibility' => ['required', 'in:public,private'],
-            'is_demo' => ['boolean'],
-            'cover' => ['nullable', 'image', 'mimetypes:image/jpeg,image/png,image/webp', 'max:8192'],
-        ]);
-
-        $this->sanitizeThemeForPackage($data, $request);
-        $data['is_manual_status'] = $request->boolean('is_manual_status', false);
-        if ($data['is_manual_status'] && $request->filled('status')) {
-            $data['status'] = $request->input('status');
-        } else {
-            $data['status'] = 'draft'; // saving booted hook will auto-resolve based on event_date
-        }
-        unset($data['cover']);
-        if ($request->hasFile('cover')) {
-            $data['cover_path'] = $request->file('cover')->store('event-covers', 'public');
-        }
+        $data = $request->eventData();
         $data['slug'] = $this->uniqueSlug(
-            $data['party_one_name'],
-            $data['party_two_name'] ?? null,
-            $data['event_date'] ?? null,
+            $request->string('party_one_name')->toString(),
+            $request->string('party_two_name')->toString(),
+            $request->string('event_date')->toString(),
         );
-        $event = Event::create($data);
+        $event = new Event;
+        $save->handle($event, $data);
 
-        event(new EventStatusUpdated($event->fresh(['package', 'theme'])));
+        event(new EventStatusUpdated($event->load(['package', 'theme'])));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Acara berhasil dibuat.']);
 
@@ -117,75 +111,33 @@ class AdminEventController extends Controller
         $event->syncStatus();
 
         return Inertia::render('admin/events/Edit', [
-            'event' => array_merge($event->load(['package:id,name', 'theme:id,name', 'user:id,name,email'])->toArray(), [
+            'event' => array_merge($event->load(['package:id,name,allow_custom_theme,gallery_days', 'theme:id,name', 'user:id,name,email'])->toArray(), [
+                'notes' => $event->notes,
+                'display_status' => $event->displayStatus()->value,
                 'event_date' => $event->event_date?->toDateString(),
                 'cover_url' => $event->cover_path ? asset('storage/'.$event->cover_path) : null,
                 'is_manual_status' => (bool) $event->is_manual_status,
             ]),
-            'ownerUrl' => route('event.owner', ['event' => $event, 'token' => $event->owner_access_token]),
+            'ownerUrl' => $event->galleryAvailable() ? $event->ownerUrl() : null,
             'guestUrl' => route('event.show', $event),
             'eventColors' => $event->colors(),
             'packages' => Package::where('is_active', true)
+                ->orWhere('id', $event->package_id)
                 ->orderBy('sort_order')
-                ->get(['id', 'name', 'price', 'gallery_days', 'max_frames', 'allow_zip_download', 'allow_custom_theme', 'allow_video', 'max_video_seconds']),
+                ->get(['id', 'name', 'is_active', 'price', 'gallery_days', 'max_frames', 'allow_zip_download', 'allow_custom_theme', 'allow_video', 'max_video_seconds']),
             'themes' => Theme::where('is_active', true)
+                ->orWhere('id', $event->theme_id)
                 ->orderBy('sort_order')
                 ->get(['id', 'name', 'mood', 'primary_color', 'accent_color', 'neutral_color']),
-            'clients' => User::where('is_admin', false)->orderBy('name')->get(['id', 'name', 'email']),
+            'clients' => $this->clientOptions(selected: $event->user_id),
         ]);
     }
 
-    public function update(Request $request, Event $event): RedirectResponse
+    public function update(SaveEventRequest $request, Event $event, SaveEvent $save): RedirectResponse
     {
-        $data = $request->validate([
-            'user_id' => ['nullable', 'uuid', 'exists:users,id'],
-            'package_id' => ['required', 'uuid', 'exists:packages,id'],
-            'theme_id' => ['nullable', 'uuid', 'exists:themes,id'],
-            'use_custom_colors' => ['sometimes', 'boolean'],
-            'custom_colors' => ['nullable', 'array'],
-            'custom_colors.primary' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'custom_colors.accent' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'custom_colors.neutral' => ['required_with:custom_colors', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
-            'category' => ['required', 'in:wedding,birthday,corporate,other'],
-            'status' => ['required', 'in:draft,active,closed,expired'],
-            'is_manual_status' => ['sometimes', 'boolean'],
-            'party_one_name' => ['required', 'string', 'max:100'],
-            'party_two_name' => ['nullable', 'string', 'max:100'],
-            'event_date' => ['nullable', 'date'],
-            'venue' => ['nullable', 'string', 'max:200'],
-            'notes' => ['nullable', 'string', 'max:1000'],
-            'gallery_visibility' => ['required', 'in:public,private'],
-            'is_demo' => ['boolean'],
-            'cover' => ['nullable', 'image', 'mimetypes:image/jpeg,image/png,image/webp', 'max:8192'],
-            'remove_cover' => ['sometimes', 'boolean'],
-        ]);
+        $save->handle($event, $request->eventData());
 
-        $this->sanitizeThemeForPackage($data, $request);
-        $oldCover = $event->cover_path;
-        unset($data['cover'], $data['remove_cover']);
-        if ($request->hasFile('cover')) {
-            $data['cover_path'] = $request->file('cover')->store('event-covers', 'public');
-        } elseif ($request->boolean('remove_cover')) {
-            $data['cover_path'] = null;
-        }
-
-        if ($request->has('is_manual_status')) {
-            $data['is_manual_status'] = $request->boolean('is_manual_status');
-        } else {
-            $data['is_manual_status'] = true;
-        }
-
-        if (! $data['is_manual_status']) {
-            $event->is_manual_status = false;
-            $data['status'] = $event->resolveAutomaticStatus();
-        }
-
-        $event->update($data);
-        if ($oldCover && $oldCover !== $event->cover_path) {
-            Storage::disk('public')->delete($oldCover);
-        }
-
-        event(new EventStatusUpdated($event->fresh(['package', 'theme'])));
+        event(new EventStatusUpdated($event->load(['package', 'theme'])));
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Acara berhasil diperbarui.']);
 
@@ -198,7 +150,7 @@ class AdminEventController extends Controller
 
         if ($action === 'auto') {
             $event->update(['is_manual_status' => false]);
-            $event->syncStatus();
+            $event->syncStatus(broadcast: false);
             $label = $event->status->label();
             Inertia::flash('toast', ['type' => 'success', 'message' => "Status acara dikembalikan ke otomatis ({$label})."]);
         } else {
@@ -213,35 +165,18 @@ class AdminEventController extends Controller
             }
         }
 
-        event(new EventStatusUpdated($event->fresh(['package', 'theme'])));
+        event(new EventStatusUpdated($event->load(['package', 'theme'])));
 
         return back();
     }
 
     public function destroy(Event $event): RedirectResponse
     {
-        $event->delete();
+        MediaRemoval::deleteEvent($event);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Acara berhasil dihapus.']);
 
         return redirect()->route('events.index');
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    private function sanitizeThemeForPackage(array &$data, Request $request): void
-    {
-        if ($request->has('use_custom_colors') && ! $request->boolean('use_custom_colors')) {
-            $data['custom_colors'] = null;
-        }
-        unset($data['use_custom_colors']);
-
-        $package = Package::whereKey($data['package_id'])->first();
-        if (! $package?->allow_custom_theme) {
-            $data['theme_id'] = null;
-            $data['custom_colors'] = null;
-        }
     }
 
     private function uniqueSlug(string $partyOne, ?string $partyTwo, ?string $eventDate): string

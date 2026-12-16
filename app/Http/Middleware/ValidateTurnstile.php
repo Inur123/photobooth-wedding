@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Rules\TurnstileRule;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 use Symfony\Component\HttpFoundation\Response;
 
 class ValidateTurnstile
@@ -14,20 +15,19 @@ class ValidateTurnstile
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $secretKey = (string) config('services.turnstile.secret_key');
+        $secretKey = Config::string('services.turnstile.secret_key');
 
         if ($secretKey === '') {
             return $next($request);
         }
 
-        // Pada testing environment, izinkan request tanpa token kecuali secara eksplisit diuji
-        if (app()->environment('testing') && ! $request->has('cf-turnstile-response')) {
-            return $next($request);
-        }
-
         if ($request->isMethod('POST') && $request->is('login', 'register', 'forgot-password')) {
             $request->validate([
-                'cf-turnstile-response' => [new TurnstileRule],
+                'cf-turnstile-response' => ['bail', 'required', 'string', 'max:2048', new TurnstileRule],
+            ], [
+                'cf-turnstile-response.required' => 'Selesaikan verifikasi keamanan terlebih dahulu.',
+                'cf-turnstile-response.string' => 'Ulangi verifikasi keamanan.',
+                'cf-turnstile-response.max' => 'Ulangi verifikasi keamanan.',
             ]);
         }
 

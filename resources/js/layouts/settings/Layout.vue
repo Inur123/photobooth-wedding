@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
+import { LogOut } from '@lucide/vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { useCurrentUrl } from '@/composables/useCurrentUrl';
 import { toUrl } from '@/lib/utils';
+import { logout } from '@/routes';
 import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
 import type { NavItem } from '@/types';
@@ -23,7 +25,7 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
 </script>
 
 <template>
-    <div class="px-3.5 py-5 pb-28 sm:px-6 sm:py-6 sm:pb-8">
+    <div class="px-3.5 py-5 pb-28 sm:px-6 md:py-6 md:pb-8">
         <Heading
             title="Pengaturan"
             description="Kelola profil dan keamanan akun"
@@ -62,6 +64,20 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
                 <section class="max-w-xl space-y-12">
                     <slot />
                 </section>
+                <Button
+                    variant="outline"
+                    class="mt-6 min-h-11 w-full max-w-xl text-destructive md:hidden"
+                    as-child
+                >
+                    <Link
+                        :href="logout()"
+                        as="button"
+                        @click="router.flushAll()"
+                    >
+                        <LogOut class="size-4" aria-hidden="true" />
+                        Keluar
+                    </Link>
+                </Button>
             </div>
         </div>
     </div>

@@ -6,36 +6,39 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia as Assert;
-use Laravel\Fortify\Features;
 use Tests\TestCase;
 
 class SecurityTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_password_confirmation_requires_the_current_password(): void
+    {
+        $this->actingAs(User::factory()->create())->get(route('password.confirm'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('auth/ConfirmPassword'));
+
+        $this->post(route('password.confirm.store'), ['password' => 'incorrect'])
+            ->assertSessionHasErrors('password');
+        $this->getJson(route('password.confirmation'))->assertJson(['confirmed' => false]);
+        $this->postJson(route('password.confirm.store'), ['password' => 'password'])->assertCreated();
+        $this->getJson(route('password.confirmation'))->assertJson(['confirmed' => true]);
+    }
+
     public function test_security_page_is_displayed()
     {
-        $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
-
-        Features::twoFactorAuthentication([
-            'confirm' => true,
-            'confirmPassword' => true,
-        ]);
-
         $user = User::factory()->create();
 
         $this->actingAs($user)
             ->get(route('security.edit'))
             ->assertInertia(fn (Assert $page) => $page
                 ->component('settings/Security')
-                ->where('canManageTwoFactor', true)
-                ->where('twoFactorEnabled', false),
+                ->has('passwordRules'),
             );
     }
 
     public function test_security_page_renders_without_two_factor_when_feature_is_disabled()
     {
-        $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
 
         config(['fortify.features' => []]);
 
@@ -46,7 +49,7 @@ class SecurityTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('settings/Security')
-                ->where('canManageTwoFactor', false)
+                ->missing('canManageTwoFactor')
                 ->missing('twoFactorEnabled')
                 ->missing('requiresConfirmation'),
             );

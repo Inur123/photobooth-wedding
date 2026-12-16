@@ -206,12 +206,14 @@ class AdminUserManagementTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_verified_event_ensures_user_is_active(): void
+    public function test_email_verification_does_not_reverse_an_admin_suspension(): void
     {
         $user = User::factory()->unverified()->create(['is_active' => false]);
 
+        $user->markEmailAsVerified();
         event(new Verified($user));
 
-        $this->assertTrue($user->fresh()->is_active);
+        $this->assertTrue($user->refresh()->hasVerifiedEmail());
+        $this->assertFalse($user->is_active);
     }
 }

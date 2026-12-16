@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Download, Link as LinkIcon, Printer, X } from '@lucide/vue';
-import { toPng } from 'html-to-image';
+import { Download, Link as LinkIcon, X } from '@lucide/vue';
+import { toBlob } from 'html-to-image';
 import QRCode from 'qrcode';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,8 +26,15 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
 
 const qrDataUrl = ref('');
-const cardRef = ref<HTMLElement | null>(null);
-const downloading = ref(false);
+const cardRef = useTemplateRef<HTMLElement>('cardRef');
+const qrImage = useTemplateRef<HTMLImageElement>('qrImage');
+const downloadUrl = ref('');
+const failed = ref(false);
+const retry = ref(0);
+const filename = computed(
+    () =>
+        `kartu-qr-${props.partyOneName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`,
+);
 
 const displayName = computed(() =>
     [props.partyOneName, props.partyTwoName].filter(Boolean).join(' & '),
@@ -57,54 +64,65 @@ const inkColor = computed(() => {
 
 const accentColor = computed(() => props.colors.accent || '#ff5d6c');
 
-async function generateQr() {
-    if (!props.url) return;
-    try {
-        qrDataUrl.value = await QRCode.toDataURL(props.url, {
-            width: 720,
-            margin: 1,
-            color: {
-                dark: inkColor.value,
-                light: isDark.value ? '#1d1c2900' : '#ffffff00',
-            },
-            errorCorrectionLevel: 'H',
-        });
-    } catch (e) {
-        console.error('Failed generating QR code', e);
-    }
-}
-
-onMounted(generateQr);
-
 watch(
-    () => [props.url, inkColor.value, props.open],
-    ([newUrl, , isOpen]) => {
-        if (isOpen && newUrl) {
-            generateQr();
+    [() => props.open, () => props.url, retry],
+    async ([open, url], _, onCleanup) => {
+        qrDataUrl.value = '';
+        failed.value = false;
+        if (!open || !url) return;
+        let cancelled = false;
+        onCleanup(() => {
+            cancelled = true;
+        });
+        try {
+            const data = await QRCode.toDataURL(url, {
+                width: 720,
+                margin: 4,
+                errorCorrectionLevel: 'H',
+            });
+            if (!cancelled) qrDataUrl.value = data;
+        } catch {
+            if (!cancelled) failed.value = true;
         }
     },
+    { immediate: true },
 );
 
-async function downloadCard() {
-    if (!cardRef.value || downloading.value) return;
-    downloading.value = true;
-    try {
-        const dataUrl = await toPng(cardRef.value, {
-            pixelRatio: 3,
-            cacheBust: true,
+watch(
+    [
+        cardRef,
+        qrImage,
+        qrDataUrl,
+        displayName,
+        formattedDate,
+        inkColor,
+        bgColor,
+        accentColor,
+    ],
+    async ([card, image, data], _, onCleanup) => {
+        if (!card || !image || !data) return;
+        let cancelled = false;
+        onCleanup(() => {
+            cancelled = true;
+            if (downloadUrl.value) URL.revokeObjectURL(downloadUrl.value);
+            downloadUrl.value = '';
         });
-        const link = document.createElement('a');
-        const filename = `kartu-qr-${props.partyOneName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
-        link.download = filename;
-        link.href = dataUrl;
-        link.click();
-        toast.success('Kartu QR berhasil diunduh siap cetak.');
-    } catch {
-        toast.error('Gagal mengunduh kartu QR. Silakan coba lagi.');
-    } finally {
-        downloading.value = false;
-    }
-}
+        try {
+            await image.decode();
+            if (cancelled) return;
+            const blob = await toBlob(card, { pixelRatio: 3 });
+            if (cancelled) return;
+            if (!blob?.size) {
+                failed.value = true;
+                return;
+            }
+            downloadUrl.value = URL.createObjectURL(blob);
+        } catch {
+            if (!cancelled) failed.value = true;
+        }
+    },
+    { flush: 'post' },
+);
 
 async function copyUrl() {
     try {
@@ -120,14 +138,16 @@ async function copyUrl() {
     <Dialog :open="open" @update:open="emit('update:open', $event)">
         <DialogContent
             :show-close-button="false"
-            class="max-h-[92vh] max-w-sm gap-0 overflow-y-auto p-0 sm:max-w-md"
+            class="max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-sm grid-cols-1 gap-0 overflow-y-auto p-0 sm:max-w-md"
         >
             <DialogTitle class="sr-only">Kartu QR Photobooth</DialogTitle>
             <DialogDescription class="sr-only">
                 Kartu QR bergaya photobooth strip siap cetak untuk tamu
             </DialogDescription>
 
-            <div class="flex flex-col items-center gap-5 p-5 sm:p-6">
+            <div
+                class="flex min-w-0 flex-col items-center gap-4 p-3 sm:gap-5 sm:p-6"
+            >
                 <!-- Preview Header Info -->
                 <div class="flex w-full items-start justify-between gap-3">
                     <div class="min-w-0">
@@ -143,7 +163,7 @@ async function copyUrl() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            class="size-8 shrink-0"
+                            class="size-11 shrink-0"
                             aria-label="Tutup"
                         >
                             <X class="size-4" aria-hidden="true" />
@@ -176,12 +196,17 @@ async function copyUrl() {
                             <div class="qr-slot-frame">
                                 <img
                                     v-if="qrDataUrl"
+                                    ref="qrImage"
                                     :src="qrDataUrl"
                                     alt="QR Code Photobooth"
                                     class="qr-slot-image"
                                 />
                                 <div v-else class="qr-slot-loading">
-                                    Membuat QR Code…
+                                    {{
+                                        failed
+                                            ? 'Gagal membuat kartu QR.'
+                                            : 'Membuat QR Code…'
+                                    }}
                                 </div>
                             </div>
                         </div>
@@ -207,20 +232,28 @@ async function copyUrl() {
                 </div>
 
                 <!-- Actions -->
-                <div class="flex w-full flex-col gap-2 sm:flex-row">
+                <div
+                    class="flex w-full flex-col gap-2 sm:flex-row [&>*]:min-h-11"
+                >
+                    <Button v-if="downloadUrl" as-child class="flex-1">
+                        <a :href="downloadUrl" :download="filename">
+                            <Download
+                                class="mr-1.5 size-4"
+                                aria-hidden="true"
+                            />
+                            Unduh Gambar (PNG HD)
+                        </a>
+                    </Button>
                     <Button
+                        v-else-if="failed"
                         type="button"
-                        variant="default"
                         class="flex-1"
-                        :disabled="downloading || !qrDataUrl"
-                        @click="downloadCard"
+                        @click="retry++"
                     >
-                        <Download class="mr-1.5 size-4" />
-                        {{
-                            downloading
-                                ? 'Memproses Unduhan…'
-                                : 'Unduh Gambar (PNG HD)'
-                        }}
+                        Coba lagi membuat PNG
+                    </Button>
+                    <Button v-else type="button" class="flex-1" disabled>
+                        Menyiapkan gambar…
                     </Button>
                     <Button type="button" variant="outline" @click="copyUrl">
                         <LinkIcon class="mr-1.5 size-4" />
@@ -242,7 +275,7 @@ async function copyUrl() {
     display: flex;
     flex-direction: column;
     align-items: center;
-    width: 320px;
+    width: min(100%, 320px);
     border-radius: 12px;
     background: var(--bg);
     color: var(--ink);
@@ -267,6 +300,8 @@ async function copyUrl() {
 }
 
 .qr-strip-header {
+    flex-wrap: wrap;
+    gap: 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -305,8 +340,8 @@ async function copyUrl() {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 220px;
-    height: 220px;
+    width: min(100%, 220px);
+    aspect-ratio: 1;
     border: 1.5px solid var(--ink);
     border-color: color-mix(in srgb, var(--ink) 25%, transparent);
     background: color-mix(in srgb, var(--bg) 60%, #ffffff 40%);
@@ -348,6 +383,8 @@ async function copyUrl() {
 }
 
 .qr-strip-names {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-family: var(--font-display, 'Playfair Display', Georgia, serif);
     font-size: 23px;
     font-weight: 600;

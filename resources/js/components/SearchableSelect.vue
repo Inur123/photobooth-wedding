@@ -19,6 +19,10 @@ const props = withDefaults(
     defineProps<{
         id?: string;
         options: SearchableSelectOption[];
+        search?: (
+            query: string,
+            signal: AbortSignal,
+        ) => Promise<SearchableSelectOption[]>;
         placeholder?: string;
         searchPlaceholder?: string;
         emptyText?: string;
@@ -28,6 +32,7 @@ const props = withDefaults(
     }>(),
     {
         id: undefined,
+        search: undefined,
         placeholder: 'Pilih opsi...',
         searchPlaceholder: 'Cari...',
         emptyText: 'Tidak ditemukan hasil yang cocok.',
@@ -43,15 +48,53 @@ const open = ref(false);
 const searchQuery = ref('');
 const searchInputRef = ref<HTMLInputElement | null>(null);
 
-const selectedOption = computed(() => {
-    return props.options.find((opt) => opt.value === model.value);
+const chosen = ref<SearchableSelectOption>();
+const results = ref<SearchableSelectOption[]>([]);
+const loading = ref(false);
+const failed = ref(false);
+const selectedOption = computed(() =>
+    chosen.value?.value === model.value
+        ? chosen.value
+        : props.options.find((opt) => opt.value === model.value),
+);
+
+watch(searchQuery, (value, _, onCleanup) => {
+    const query = value.trim();
+    const search = props.search;
+    failed.value = false;
+    loading.value = false;
+    results.value = [];
+    if (!query || !search) return;
+
+    const controller = new AbortController();
+    loading.value = true;
+    const timer = setTimeout(async () => {
+        try {
+            const matches = await search(query, controller.signal);
+            if (!controller.signal.aborted) results.value = matches;
+        } catch {
+            if (!controller.signal.aborted) failed.value = true;
+        } finally {
+            if (!controller.signal.aborted) loading.value = false;
+        }
+    }, 250);
+    onCleanup(() => {
+        clearTimeout(timer);
+        controller.abort();
+    });
 });
 
 const filteredOptions = computed(() => {
     const q = searchQuery.value.trim().toLowerCase();
     if (!q) {
+        if (
+            selectedOption.value &&
+            !props.options.some((opt) => opt.value === model.value)
+        )
+            return [selectedOption.value, ...props.options];
         return props.options;
     }
+    if (props.search) return results.value;
     return props.options.filter((opt) => {
         const matchLabel = opt.label.toLowerCase().includes(q);
         const matchSub = opt.sublabel
@@ -61,8 +104,9 @@ const filteredOptions = computed(() => {
     });
 });
 
-function selectOption(val: string) {
-    model.value = val;
+function selectOption(option: SearchableSelectOption) {
+    chosen.value = option;
+    model.value = option.value;
     open.value = false;
     searchQuery.value = '';
 }
@@ -120,7 +164,7 @@ watch(open, (isOpen) => {
 
         <PopoverContent
             align="start"
-            class="w-[--reka-popover-trigger-width] min-w-[280px] p-0 shadow-md"
+            class="w-(--reka-popover-trigger-width) max-w-[calc(100vw-2rem)] p-0 shadow-md"
         >
             <!-- Search input bar -->
             <div class="flex items-center border-b border-border px-3 py-2.5">
@@ -153,10 +197,17 @@ watch(open, (isOpen) => {
             <!-- Options list -->
             <div class="max-h-60 overflow-y-auto p-1">
                 <div
+                    role="status"
                     v-if="filteredOptions.length === 0"
                     class="py-6 text-center text-xs text-muted-foreground"
                 >
-                    {{ emptyText }}
+                    {{
+                        loading
+                            ? 'Mencari…'
+                            : failed
+                              ? 'Pencarian gagal. Coba lagi.'
+                              : emptyText
+                    }}
                 </div>
                 <button
                     v-for="opt in filteredOptions"
@@ -168,7 +219,7 @@ watch(open, (isOpen) => {
                             ? 'bg-accent/60 font-medium text-foreground'
                             : 'text-foreground/90'
                     "
-                    @click="selectOption(opt.value)"
+                    @click="selectOption(opt)"
                 >
                     <div class="min-w-0 flex-1">
                         <p class="truncate text-sm font-medium">
@@ -187,6 +238,12 @@ watch(open, (isOpen) => {
                         aria-hidden="true"
                     />
                 </button>
+                <p
+                    v-if="search && filteredOptions.length >= 25"
+                    class="px-3 py-2 text-xs text-muted-foreground"
+                >
+                    Ketik nama atau email untuk mempersempit hasil.
+                </p>
             </div>
         </PopoverContent>
     </Popover>

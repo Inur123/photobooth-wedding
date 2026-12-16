@@ -8,6 +8,7 @@ use App\Models\Event;
 use App\Models\Package;
 use App\Models\Theme;
 use App\Models\User;
+use App\Support\RecordingInspector;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\UploadedFile;
@@ -21,15 +22,20 @@ class EventExperienceTest extends TestCase
 
     public function test_guest_can_open_the_event_page(): void
     {
-        $event = Event::factory()->create();
+        $event = Event::factory()->create([
+            'notes' => 'Khusus admin acara',
+            'welcome_message' => 'Salam untuk semua tamu',
+        ]);
 
         $this->get(route('event.show', $event))
             ->assertOk()
+            ->assertDontSee('Khusus admin acara')
             ->assertInertia(fn ($page) => $page
                 ->component('event/Show')
                 ->where('isOpen', true)
                 ->where('event.slug', $event->slug)
-                ->where('event.notes', $event->notes));
+                ->missing('event.notes')
+                ->where('event.welcome_message', $event->welcome_message));
     }
 
     public function test_guest_can_upload_a_photo(): void
@@ -281,6 +287,7 @@ class EventExperienceTest extends TestCase
     public function test_plus_and_full_packages_enforce_layout_caps_and_tier_file_and_duration_limits(): void
     {
         Storage::fake('r2');
+        $this->mock(RecordingInspector::class)->shouldReceive('duration')->twice()->andReturn(20, 45);
         $plus = Package::factory()->create([
             'max_frames' => 2,
             'allow_video' => true,
@@ -400,6 +407,7 @@ class EventExperienceTest extends TestCase
     {
         Storage::fake('r2');
         $event = Event::factory()->create();
+        $this->mock(RecordingInspector::class)->shouldReceive('duration')->twice()->andReturn(12);
         foreach (['video' => 'video/webm', 'voice' => 'audio/webm'] as $type => $mime) {
             $this->post(route('event.contributions.store', $event), [
                 'type' => $type, 'duration_seconds' => 12,

@@ -32,7 +32,7 @@ class AdminUserController extends Controller
 
         $query = User::query()
             ->withCount('events')
-            ->latest();
+            ->latest()->orderByDesc('id');
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {
@@ -55,8 +55,7 @@ class AdminUserController extends Controller
             $query->where('is_admin', false);
         }
 
-        $users = $query->paginate(15)
-            ->withQueryString()
+        $users = $this->paginateWithinRange($query, 15)
             ->through(fn (User $user) => [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -117,7 +116,6 @@ class AdminUserController extends Controller
             $user->save();
             $message = "Verifikasi email akun {$user->name} dibatalkan.";
         } else {
-            $user->is_active = true;
             $user->markEmailAsVerified();
             $message = "Email akun {$user->name} berhasil diverifikasi manual.";
         }

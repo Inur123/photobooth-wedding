@@ -2,131 +2,148 @@
 
 namespace App\Jobs;
 
+use App\Enums\GalleryVisibility;
 use App\Events\ContributionUpdated;
 use App\Models\Contribution;
-use Illuminate\Bus\Queueable;
+use App\Support\GalleryPreviews;
+use App\Support\MediaRemoval;
+use GdImage;
 use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Bus\Dispatchable;
-use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Queue\SerializesModels;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\Attributes\Backoff;
+use Illuminate\Queue\Attributes\DeleteWhenMissingModels;
+use Illuminate\Queue\Attributes\Tries;
+use Illuminate\Queue\Attributes\WithoutRelations;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Intervention\Image\Drivers\Gd\Driver;
 use Intervention\Image\Format;
 use Intervention\Image\ImageManager;
+use RuntimeException;
+use Throwable;
 
+#[Tries(3)]
+#[Backoff(30)]
+#[DeleteWhenMissingModels]
+#[WithoutRelations]
 class ProcessContributionMedia implements ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+    use Queueable;
 
-    public int $tries = 3;
-
-    public int $backoff = 30;
-
-    public function __construct(public readonly Contribution $contribution) {}
+    public function __construct(public readonly Contribution $contribution)
+    {
+        $queue = config('queue.photos');
+        if (is_string($queue) && $queue !== '') {
+            $this->onQueue($queue);
+        }
+    }
 
     public function handle(): void
     {
-        // Optimasi untuk environment VPS: alokasi memori cukup untuk decode foto resolusi tinggi
-        ini_set('memory_limit', '512M');
-
         $contribution = $this->contribution->fresh();
-        if (! $contribution) {
+        if (! $contribution || $contribution->type->value !== 'photo'
+            || ! $contribution->file_path || $contribution->processing_status === 'done') {
             return;
         }
 
-        // Hanya proses foto — video dan suara dipakai apa adanya (browser sudah kompres)
-        if ($contribution->type->value !== 'photo' || ! $contribution->file_path) {
-            $contribution->update(['processing_status' => 'done']);
+        $path = $contribution->file_path;
+        $disk = Storage::disk($contribution->file_disk);
+        $newPath = dirname($path).'/'.Str::uuid().'.webp';
 
-            return;
-        }
-
+        $preview = null;
+        $thumbnailPath = null;
+        $written = false;
         try {
-            $diskName = $contribution->file_disk ?: 'r2';
-            $disk = Storage::disk($diskName);
-
-            if (! $disk->exists($contribution->file_path)) {
-                $contribution->update(['processing_status' => 'failed']);
-
-                return;
+            $source = $disk->get($path);
+            if (! $source) {
+                throw new RuntimeException('Foto asli tidak tersedia.');
             }
 
-            $rawContents = $disk->get($contribution->file_path);
-            if ($rawContents === null) {
-                $contribution->update(['processing_status' => 'failed']);
+            $size = @getimagesizefromstring($source);
+            if (! $size || $size[0] * $size[1] > 16000000) {
+                throw new RuntimeException('Dimensi foto tidak didukung.');
+            }
+            $image = (new ImageManager(new Driver))->decodeBinary($source);
+            unset($source);
+            $image->orient();
+            $image->scaleDown(2048, 2048);
+            $width = $image->width();
+            $height = $image->height();
+            $encoded = (string) $image->encodeUsingFormat(Format::WEBP, quality: 85);
+            $color = $this->sampleDominantColorGd($image->core()->native());
 
-                return;
+            $written = $encoded !== '' && $disk->put($newPath, $encoded, ['visibility' => 'private']);
+            if (! $written || $disk->get($newPath) !== $encoded) {
+                throw new RuntimeException('Hasil konversi foto gagal diverifikasi.');
             }
 
-            $tmpFile = tempnam(sys_get_temp_dir(), 'r2_');
-            if ($tmpFile === false) {
-                $contribution->update(['processing_status' => 'failed']);
-
-                return;
+            if ($width > 384 || $height > 480) {
+                $thumbnailPath = dirname($path).'/'.Str::uuid().'-preview.webp';
+                try {
+                    $image->scaleDown(384, 480);
+                    $preview = (string) $image->encodeUsingFormat(Format::WEBP, quality: 72);
+                    if ($preview === '' || ! $disk->put($thumbnailPath, $preview, ['visibility' => 'private'])) {
+                        throw new RuntimeException('Pratinjau foto gagal disimpan.');
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                    MediaRemoval::schedule($contribution->file_disk, $thumbnailPath);
+                    $thumbnailPath = null;
+                    $preview = null;
+                }
             }
 
-            try {
-                file_put_contents($tmpFile, $rawContents);
+            // Only the worker that still owns the source may replace its database reference.
+            $published = DB::transaction(function () use ($contribution, $path, $newPath, $thumbnailPath, $width, $height, $color, $encoded) {
+                $changed = Contribution::whereKey($contribution->id)
+                    ->where('file_path', $path)->where('processing_status', '!=', 'done')
+                    ->update([
+                        'file_path' => $newPath,
+                        'thumbnail_path' => $thumbnailPath,
+                        'mime_type' => 'image/webp',
+                        'size_bytes' => strlen($encoded),
+                        'width' => $width,
+                        'height' => $height,
+                        'dominant_color' => $color,
+                        'processing_status' => 'done',
+                    ]);
+                MediaRemoval::schedule($contribution->file_disk, $changed ? $path : $newPath);
+                MediaRemoval::schedule($contribution->file_disk, $changed ? $contribution->thumbnail_path : $thumbnailPath);
 
-                $manager = new ImageManager(new Driver);
-                $image = $manager->decodePath($tmpFile);
+                return $changed === 1;
+            });
+        } catch (Throwable $exception) {
+            if ($written && ! Contribution::where('file_path', $newPath)->exists()) {
+                MediaRemoval::schedule($contribution->file_disk, $newPath);
+                MediaRemoval::schedule($contribution->file_disk, $thumbnailPath);
+            }
+            if ($this->job && config('queue.default') !== 'sync') {
+                // The worker applies backoff and calls failed() after the final attempt.
+                throw $exception;
+            }
+            report($exception);
+            $this->failed($exception);
 
-                // Auto-orient berdasarkan EXIF kamera HP sebelum strip EXIF & convert ke WebP
-                $image->orient();
+            return;
+        }
 
-                // Resize ke maksimal 2048px pada sisi terpanjang, tanpa upscale
-                $image->scaleDown(2048, 2048);
-
-                $w = $image->width();
-                $h = $image->height();
-
-                // Ambil warna dominan menggunakan GD langsung (lebih efisien)
-                $dominantColor = $this->sampleDominantColorGd($tmpFile);
-
-                // Encode ke WebP 85%
-                $encoded = (string) $image->encodeUsingFormat(Format::WEBP, quality: 85);
-
-                // Simpan sebagai file WebP (gunakan path yang sama jika sudah .webp agar URL tidak berubah)
-                $eventId = $contribution->event_id;
-                $uuid = $contribution->id;
-                $prefix = $diskName === 'r2' ? 'photobooth/' : '';
-                $newPath = str_ends_with(strtolower($contribution->file_path), '.webp')
-                    ? $contribution->file_path
-                    : "{$prefix}events/{$eventId}/photo/{$uuid}.webp";
-                $disk->put($newPath, $encoded);
-            } finally {
-                @unlink($tmpFile);
+        if ($published && ($updated = $contribution->fresh('event'))) {
+            if ($preview !== null && $updated->is_approved && $updated->visibility === 'public'
+                && $updated->event?->gallery_visibility === GalleryVisibility::Public) {
+                GalleryPreviews::remember($updated, $preview);
             }
 
-            // Hapus file lama jika path berbeda (misal konversi dari .jpg/.png ke .webp)
-            if ($contribution->file_path !== $newPath) {
-                $disk->delete($contribution->file_path);
-            }
-
-            $contribution->update([
-                'file_path' => $newPath,
-                'mime_type' => 'image/webp',
-                'size_bytes' => strlen($encoded),
-                'width' => $w,
-                'height' => $h,
-                'dominant_color' => $dominantColor,
-                'processing_status' => 'done',
-            ]);
-
-            // Siarkan pembaruan foto terkompresi secara real-time via Reverb
-            event(new ContributionUpdated($contribution->fresh('event')));
-        } catch (\Throwable) {
-            $contribution->update(['processing_status' => 'failed']);
+            event(new ContributionUpdated($updated));
         }
     }
 
     /**
      * Ambil warna dominan dengan rata-rata sampel piksel dari tengah gambar menggunakan GD.
      */
-    private function sampleDominantColorGd(string $path): string
+    private function sampleDominantColorGd(mixed $gd): string
     {
-        $gd = @imagecreatefromstring((string) file_get_contents($path));
-        if ($gd === false) {
+        if (! $gd instanceof GdImage) {
             return '#cccccc';
         }
 
@@ -154,8 +171,6 @@ class ProcessContributionMedia implements ShouldQueue
             }
         }
 
-        imagedestroy($gd);
-
         if ($count === 0) {
             return '#cccccc';
         }
@@ -167,8 +182,8 @@ class ProcessContributionMedia implements ShouldQueue
         );
     }
 
-    public function failed(\Throwable $exception): void
+    public function failed(Throwable $exception): void
     {
-        $this->contribution->update(['processing_status' => 'failed']);
+        Contribution::whereKey($this->contribution->id)->where('processing_status', 'pending')->update(['processing_status' => 'failed']);
     }
 }

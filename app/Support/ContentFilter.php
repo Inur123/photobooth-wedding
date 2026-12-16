@@ -33,7 +33,7 @@ class ContentFilter
         // Also handle '1' as 'l' — do a second pass for l
         $normalized = str_replace('1', 'l', $normalized);
         // Remove inserted spaces, dots, underscores
-        $normalized = preg_replace('/[ ._]+/', '', $normalized);
+        $normalized = preg_replace('/[ ._]+/', '', $normalized) ?? $normalized;
 
         foreach ($badWords as $word) {
             if (str_contains($normalized, $word)) {

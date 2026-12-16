@@ -78,7 +78,6 @@ function isActive(href: string): boolean {
                 v-for="item in items"
                 :key="item.href"
                 :href="item.href"
-                preserve-scroll
                 class="flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1 transition-all active:scale-95"
                 :class="[
                     isActive(item.href)

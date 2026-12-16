@@ -6,9 +6,7 @@ use App\Enums\EventStatus;
 use App\Models\Event;
 use App\Models\Package;
 use App\Models\Theme;
-use App\Models\User;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
@@ -19,15 +17,9 @@ class DatabaseSeeder extends Seeder
     {
         $this->call([PackageSeeder::class, ThemeSeeder::class, FrameSeeder::class]);
 
-        User::firstOrCreate(
-            ['email' => 'admin@example.com'],
-            [
-                'name' => 'Admin',
-                'password' => Hash::make('password'),
-                'is_admin' => true,
-                'email_verified_at' => now(),
-            ]
-        );
+        if (! app()->environment(['local', 'testing'])) {
+            return;
+        }
 
         Event::firstOrCreate(
             ['slug' => 'demo-wedding'],

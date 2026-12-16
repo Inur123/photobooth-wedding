@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
+import { useIntervalFn } from '@vueuse/core';
 import {
     ArrowLeft,
     AudioLines,
@@ -16,7 +17,7 @@ import {
     Upload,
     X,
 } from '@lucide/vue';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
 import PhotoboothPreview from '@/components/event/PhotoboothPreview.vue';
 import {
     Dialog,
@@ -30,11 +31,18 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useGuestCapture } from '@/composables/useGuestCapture';
 import { eventName, eventTheme } from '@/lib/eventTheme';
+import { store } from '@/routes/event/contributions';
 import { photoboothLayout } from '@/lib/photobooth';
 import type { ContributionType, GuestEvent } from '@/types/event';
 
-const props = defineProps<{ event: GuestEvent }>();
-const emit = defineEmits<{ close: []; sent: [type: ContributionType] }>();
+const props = defineProps<{
+    event: GuestEvent;
+    ownerView?: boolean;
+    view: 'feed' | 'grid';
+}>();
+const emit = defineEmits<{ close: [] }>();
+const uploadId = ref('');
+const honeypot = ref('');
 const chosen = ref(false);
 const guestName = ref('');
 const message = ref('');
@@ -43,7 +51,15 @@ const visibility = ref<'public' | 'private'>(
 );
 const submitting = ref(false);
 const uploadProgress = ref(0);
-const fileInput = ref<HTMLInputElement | null>(null);
+const retrySeconds = ref(0);
+const { pause, resume } = useIntervalFn(
+    () => {
+        if (--retrySeconds.value <= 0) pause();
+    },
+    1000,
+    { immediate: false },
+);
+const fileInput = useTemplateRef('fileInput');
 const formMountTime = ref(0);
 const {
     mode,
@@ -159,6 +175,8 @@ const timer = computed(
         `${String(Math.floor(elapsed.value / 60)).padStart(2, '0')}:${String(elapsed.value % 60).padStart(2, '0')}`,
 );
 const submitLabel = computed(() => {
+    if (retrySeconds.value > 0)
+        return `Coba lagi dalam ${retrySeconds.value} detik`;
     if (!submitting.value) return 'Titipkan momen';
     if (uploadProgress.value >= 100) return 'Menyimpan ke galeri…';
     if (uploadProgress.value > 0) return `Mengunggah ${uploadProgress.value}%`;
@@ -173,6 +191,10 @@ onMounted(() => {
     } catch {
         /* Storage is optional in private browsing. */
     }
+});
+
+watch([file, guestName, visibility, message, mode, layout], () => {
+    uploadId.value = '';
 });
 
 function choose(type: ContributionType) {
@@ -199,7 +221,7 @@ async function selectFiles(event: Event) {
 }
 
 function send() {
-    if (working.value) return;
+    if (working.value || retrySeconds.value > 0) return;
     if (!guestName.value.trim()) {
         error.value = 'Isi namamu sebelum menitipkan momen.';
         return;
@@ -230,6 +252,8 @@ function send() {
     const data = new FormData();
     const type = mode.value;
     data.set('type', type);
+    data.set('view', props.view);
+    if (props.ownerView) data.set('owner_view', '1');
     data.set('guest_name', guestName.value.trim());
     data.set('visibility', visibility.value);
     if (message.value.trim()) data.set('message', message.value.trim());
@@ -242,16 +266,25 @@ function send() {
     // Anti-spam: timestamp form dibuka (server cek apakah terlalu cepat)
     data.set('_ts', String(formMountTime.value));
     // client_upload_id untuk idempotency (cegah double submit)
-    data.set('client_upload_id', crypto.randomUUID());
+    uploadId.value ||= crypto.randomUUID();
+    data.set('client_upload_id', uploadId.value);
+    if (honeypot.value) data.set('_hp', honeypot.value);
     submitting.value = true;
+    uploadProgress.value = 0;
     error.value = '';
-    router.post(`/e/${props.event.slug}/contributions`, data, {
-        preserveScroll: true,
+    router.post(store.url(props.event.slug), data, {
+        replace: true,
+        preserveScroll: 'errors',
         onProgress: (progress) => {
             uploadProgress.value = progress?.percentage ?? 0;
         },
         onError: (errors) => {
+            if (Number(errors.retry_after) > 0) {
+                retrySeconds.value = Number(errors.retry_after);
+                resume();
+            }
             error.value =
+                errors.message ??
                 Object.values(errors)[0] ??
                 'Kiriman belum tersimpan. Coba lagi.';
         },
@@ -265,7 +298,6 @@ function send() {
                 /* The submission also works without storage. */
             }
             reset();
-            emit('sent', type);
         },
         onFinish: () => {
             submitting.value = false;
@@ -363,6 +395,7 @@ function send() {
             <form v-else class="composer-form" @submit.prevent="send">
                 <!-- Honeypot anti-bot: field ini tidak boleh diisi manusia -->
                 <input
+                    v-model="honeypot"
                     name="_hp"
                     type="text"
                     tabindex="-1"
@@ -724,7 +757,8 @@ function send() {
                             <span
                                 ><strong>Privat</strong
                                 ><small
-                                    >Hanya pemilik acara dan admin.</small
+                                    >Pemilik, admin, dan pemegang tautan
+                                    pemilik.</small
                                 ></span
                             >
                         </label>
@@ -734,7 +768,7 @@ function send() {
                         class="composer-privacy"
                     >
                         Galeri acara ini privat. Kirimanmu hanya terlihat oleh
-                        pemilik acara dan admin.
+                        pemilik acara, admin, dan pemegang tautan pemilik.
                     </p>
                 </fieldset>
                 <div v-if="mode === 'wish' || preview" class="composer-submit">
@@ -749,7 +783,7 @@ function send() {
                     ><button
                         type="submit"
                         class="event-primary"
-                        :disabled="submitting"
+                        :disabled="submitting || retrySeconds > 0"
                     >
                         <LoaderCircle
                             v-if="submitting"

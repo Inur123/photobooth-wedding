@@ -4,11 +4,13 @@ namespace App\Events;
 
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class ContributionDeleted implements ShouldBroadcastNow
+class ContributionDeleted implements ShouldBroadcastNow, ShouldRescue
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
@@ -25,7 +27,7 @@ class ContributionDeleted implements ShouldBroadcastNow
     {
         return [
             new Channel('events.'.$this->eventSlug),
-            new Channel('events.'.$this->eventId),
+            new PrivateChannel('events.'.$this->eventId.'.owner'),
         ];
     }
 

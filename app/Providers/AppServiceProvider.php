@@ -2,17 +2,14 @@
 
 namespace App\Providers;
 
-use App\Models\User;
+use App\Models\Event;
 use Carbon\CarbonImmutable;
-use Illuminate\Auth\Events\Verified;
-use Illuminate\Auth\Notifications\ResetPassword;
-use Illuminate\Auth\Notifications\VerifyEmail;
-use Illuminate\Contracts\Auth\CanResetPassword;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -33,12 +30,16 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->cleanStaleViteHotFile();
         $this->configureDefaults();
-        $this->configureVerificationEmail();
 
-        Event::listen(Verified::class, function ($event) {
-            if ($event->user instanceof User) {
-                $event->user->update(['is_active' => true]);
-            }
+        RateLimiter::for('contributions', static function (Request $request): array {
+            $event = $request->route('event');
+            $slug = strtolower($event instanceof Event ? $event->slug : (string) $event);
+            $guest = $request->user()->id ?? $request->session()->getId();
+
+            return [
+                Limit::perMinute(10)->by("guest:{$slug}:{$guest}"),
+                Limit::perMinute(600)->by("network:{$slug}:{$request->ip()}"),
+            ];
         });
 
         if (! app()->isProduction()) {
@@ -78,33 +79,6 @@ class AppServiceProvider extends ServiceProvider
         } else {
             @unlink($hotPath);
         }
-    }
-
-    /**
-     * Isi email verifikasi dan lupa kata sandi dalam Bahasa Indonesia.
-     */
-    protected function configureVerificationEmail(): void
-    {
-        VerifyEmail::toMailUsing(fn (object $notifiable, string $url) => (new MailMessage)
-            ->subject('Verifikasi email akun titip.moment kamu')
-            ->greeting('Halo!')
-            ->line('Terima kasih sudah mendaftar di titip.moment. Klik tombol di bawah untuk memverifikasi alamat email kamu.')
-            ->action('Verifikasi Email', $url)
-            ->line('Tautan ini berlaku selama 60 menit.')
-            ->line('Kalau kamu tidak merasa mendaftar, abaikan saja email ini.')
-            ->salutation('Salam hangat, tim titip.moment'));
-
-        ResetPassword::toMailUsing(fn (CanResetPassword $notifiable, string $token) => (new MailMessage)
-            ->subject('Atur ulang kata sandi titip.moment')
-            ->greeting('Halo!')
-            ->line('Kami menerima permintaan untuk mengatur ulang kata sandi akun kamu.')
-            ->action('Atur Ulang Kata Sandi', url(route('password.reset', [
-                'token' => $token,
-                'email' => $notifiable->getEmailForPasswordReset(),
-            ], false)))
-            ->line('Tautan ini berlaku selama '.config('auth.passwords.users.expire').' menit.')
-            ->line('Kalau kamu tidak meminta pengaturan ulang, abaikan saja email ini. Kata sandimu tetap aman.')
-            ->salutation('Salam hangat, tim titip.moment'));
     }
 
     /**

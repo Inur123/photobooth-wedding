@@ -32,7 +32,9 @@ defineEmits<{
         <AlertDialogTrigger as-child>
             <slot />
         </AlertDialogTrigger>
-        <AlertDialogContent>
+        <AlertDialogContent
+            class="max-h-[90dvh] overflow-y-auto wrap-anywhere [&_button]:min-h-11"
+        >
             <AlertDialogHeader>
                 <AlertDialogTitle>{{ title }}</AlertDialogTitle>
                 <AlertDialogDescription>

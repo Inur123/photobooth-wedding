@@ -56,7 +56,7 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::authenticateUsing(function (Request $request) {
             $user = User::where('email', $request->email)->first();
 
-            if ($user && Hash::check($request->password, $user->password)) {
+            if ($user && Hash::check($request->string('password')->toString(), $user->password)) {
                 if (! $user->is_active) {
                     throw ValidationException::withMessages([
                         Fortify::username() => ['Akun Anda telah dinonaktifkan oleh administrator. Silakan hubungi admin.'],
@@ -94,6 +94,8 @@ class FortifyServiceProvider extends ServiceProvider
             'passwordRules' => Password::defaults()->toPasswordRulesString(),
         ]));
 
+        Fortify::confirmPasswordView(fn () => Inertia::render('auth/ConfirmPassword'));
+
         Fortify::verifyEmailView(fn (Request $request) => Inertia::render('auth/VerifyEmail', [
             'status' => $request->session()->get('status'),
             'email' => $request->user()?->email,
@@ -108,7 +110,7 @@ class FortifyServiceProvider extends ServiceProvider
     {
 
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
+            $throttleKey = Str::transliterate(Str::lower($request->string(Fortify::username())->toString()).'|'.$request->ip());
 
             return Limit::perMinute(5)->by($throttleKey);
         });

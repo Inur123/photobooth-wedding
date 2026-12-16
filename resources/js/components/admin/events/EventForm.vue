@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import RotateOwnerLink from '@/components/RotateOwnerLink.vue';
 import { Link, useForm } from '@inertiajs/vue3';
 import { Copy, ExternalLink, LockKeyhole, QrCode } from '@lucide/vue';
+import { clients } from '@/routes/events';
 import { computed, ref } from 'vue';
 import { toast } from 'vue-sonner';
 import ImageUpload from '@/components/ImageUpload.vue';
@@ -33,12 +35,14 @@ type EventRecord = {
     slug: string;
     category: string;
     status: string;
+    display_status: string;
     is_manual_status?: boolean;
     party_one_name: string;
     party_two_name: string | null;
     event_date: string | null;
     venue: string | null;
     notes: string | null;
+    welcome_message: string | null;
     gallery_visibility: string;
     is_demo: boolean;
     package_id: string | null;
@@ -51,6 +55,7 @@ type EventRecord = {
 type PackageOption = {
     id: string;
     name: string;
+    is_active?: boolean;
     price: number;
     gallery_days: number;
     max_frames: number;
@@ -63,7 +68,7 @@ type PackageOption = {
 const props = defineProps<{
     mode: 'create' | 'edit';
     event?: EventRecord;
-    ownerUrl?: string;
+    ownerUrl?: string | null;
     guestUrl?: string;
     eventColors?: { primary: string; accent: string; neutral: string };
     packages: PackageOption[];
@@ -102,11 +107,29 @@ const form = useForm({
         : '',
     venue: props.event?.venue ?? '',
     notes: props.event?.notes ?? '',
+    welcome_message: props.event?.welcome_message ?? '',
     gallery_visibility: props.event?.gallery_visibility ?? 'public',
     is_demo: props.event?.is_demo ?? false,
     cover: null as File | null,
     remove_cover: false,
 });
+
+async function findClients(
+    search: string,
+    signal: AbortSignal,
+): Promise<SearchableSelectOption[]> {
+    const response = await fetch(clients.url({ query: { search } }), {
+        signal,
+        headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) throw new Error('Pencarian klien gagal.');
+    const matches: NonNullable<typeof props.clients> = await response.json();
+    return matches.map((client) => ({
+        value: client.id,
+        label: client.name,
+        sublabel: client.email,
+    }));
+}
 
 const clientOptions = computed<SearchableSelectOption[]>(() => {
     const list: SearchableSelectOption[] = [
@@ -135,8 +158,11 @@ const allowCustomTheme = computed(() =>
 );
 
 function submit() {
-    const transformedForm = form.transform((data) => ({
+    const transformedForm = form.transform(({ welcome_message, ...data }) => ({
         ...data,
+        ...(welcome_message !== (props.event?.welcome_message ?? '')
+            ? { welcome_message }
+            : {}),
         ...(isEditing ? { _method: 'put' } : {}),
         user_id:
             data.user_id === 'none' || data.user_id === ''
@@ -201,9 +227,12 @@ const qrOpen = ref(false);
 </script>
 
 <template>
-    <form class="flex flex-col gap-5 p-4 sm:p-6" @submit.prevent="submit">
+    <form
+        class="@container flex flex-col gap-5 p-4 sm:p-6"
+        @submit.prevent="submit"
+    >
         <header
-            class="flex flex-col justify-between gap-4 border-b pb-4 sm:flex-row sm:items-center"
+            class="flex flex-col justify-between gap-4 border-b pb-4 wrap-anywhere @min-[60rem]:flex-row @min-[60rem]:items-center"
         >
             <div>
                 <div class="flex flex-wrap items-center gap-2.5">
@@ -221,13 +250,24 @@ const qrOpen = ref(false);
                     </h1>
                     <Badge
                         v-if="isEditing && event"
-                        :variant="statusVariant[event.status] ?? 'secondary'"
+                        :variant="
+                            statusVariant[event.display_status] ?? 'secondary'
+                        "
                     >
-                        {{ statusLabel[event.status] ?? event.status }}
+                        {{
+                            statusLabel[event.display_status] ??
+                            event.display_status
+                        }}
                     </Badge>
                 </div>
                 <p class="mt-0.5 text-sm text-muted-foreground">
-                    <template v-if="isEditing && event">
+                    <template
+                        v-if="isEditing && event?.display_status === 'expired'"
+                    >
+                        Masa aktif galeri sudah berakhir. Periksa tanggal acara
+                        dan masa aktif paket.
+                    </template>
+                    <template v-else-if="isEditing && event">
                         Tautan halaman tamu: /e/{{ event.slug }}
                     </template>
                     <template v-else>
@@ -240,7 +280,7 @@ const qrOpen = ref(false);
                 class="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center"
             >
                 <Button
-                    v-if="isEditing && event"
+                    v-if="isEditing && event && ownerUrl"
                     type="button"
                     variant="outline"
                     class="col-span-2 sm:col-span-1"
@@ -252,7 +292,13 @@ const qrOpen = ref(false);
                     </a>
                 </Button>
                 <Button
-                    v-if="isEditing && event && guestUrl && eventColors"
+                    v-if="
+                        isEditing &&
+                        event &&
+                        ownerUrl &&
+                        guestUrl &&
+                        eventColors
+                    "
                     type="button"
                     variant="outline"
                     @click="qrOpen = true"
@@ -265,7 +311,11 @@ const qrOpen = ref(false);
                         {{ isEditing ? 'Kembali' : 'Batal' }}
                     </Link>
                 </Button>
-                <Button type="submit" :disabled="form.processing">
+                <Button
+                    type="submit"
+                    :class="{ 'col-span-2': isEditing }"
+                    :disabled="form.processing"
+                >
                     <Spinner v-if="form.processing" class="mr-2" />
                     {{
                         form.processing
@@ -345,6 +395,9 @@ const qrOpen = ref(false);
                                 <SelectItem value="birthday"
                                     >Ulang Tahun</SelectItem
                                 >
+                                <SelectItem value="engagement"
+                                    >Pertunangan</SelectItem
+                                >
                                 <SelectItem value="corporate"
                                     >Acara Kantor</SelectItem
                                 >
@@ -393,7 +446,7 @@ const qrOpen = ref(false);
             </section>
 
             <section
-                class="space-y-4 rounded-xl border bg-card p-4 shadow-xs sm:p-5 xl:col-span-5"
+                class="@container space-y-4 rounded-xl border bg-card p-4 shadow-xs sm:p-5 xl:col-span-5"
             >
                 <div>
                     <h2 class="text-base font-semibold text-foreground">
@@ -428,17 +481,15 @@ const qrOpen = ref(false);
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="auto">
-                                Otomatis (Berdasarkan Tanggal Acara)
+                                Otomatis sesuai tanggal
                             </SelectItem>
                             <SelectItem value="active">
-                                Aktif Manual (Dibuka oleh Admin)
+                                Aktif manual
                             </SelectItem>
                             <SelectItem value="closed">
-                                Selesai Manual (Ditutup oleh Admin)
+                                Selesai manual
                             </SelectItem>
-                            <SelectItem value="draft">
-                                Draft Manual (Belum Dibuka)
-                            </SelectItem>
+                            <SelectItem value="draft"> Draf manual </SelectItem>
                             <SelectItem value="expired">
                                 Kadaluarsa Manual
                             </SelectItem>
@@ -464,6 +515,7 @@ const qrOpen = ref(false);
                         :id="`${fieldPrefix}-client`"
                         v-model="form.user_id"
                         :options="clientOptions"
+                        :search="findClients"
                         placeholder="Pilih akun klien..."
                         search-placeholder="Cari nama atau email klien..."
                         empty-text="Tidak ada klien yang cocok dengan pencarian."
@@ -476,7 +528,7 @@ const qrOpen = ref(false);
                     <InputError :message="form.errors.user_id" />
                 </div>
 
-                <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+                <div class="grid gap-4 @min-[42rem]:grid-cols-2">
                     <div class="grid gap-1.5">
                         <Label :for="`${fieldPrefix}-package`"
                             >Paket Layanan</Label
@@ -491,7 +543,12 @@ const qrOpen = ref(false);
                                     :key="item.id"
                                     :value="String(item.id)"
                                 >
-                                    {{ item.name }}
+                                    {{ item.name
+                                    }}{{
+                                        item.is_active === false
+                                            ? ' (tidak dijual lagi)'
+                                            : ''
+                                    }}
                                 </SelectItem>
                             </SelectContent>
                         </Select>
@@ -567,16 +624,31 @@ const qrOpen = ref(false);
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="public">
-                                Publik (semua tamu bisa melihat)
+                                Publik untuk semua tamu
                             </SelectItem>
                             <SelectItem value="private">
-                                Privat (hanya admin dan pengantin)
+                                Privat untuk pemilik dan admin
                             </SelectItem>
                         </SelectContent>
                     </Select>
                     <InputError :message="form.errors.gallery_visibility" />
                 </div>
 
+                <div class="grid gap-1.5">
+                    <Label :for="`${fieldPrefix}-welcome`"
+                        >Pesan Sambutan</Label
+                    >
+                    <Textarea
+                        :id="`${fieldPrefix}-welcome`"
+                        v-model="form.welcome_message"
+                        placeholder="Selamat datang di acara kami!"
+                        rows="3"
+                    />
+                    <p class="text-xs text-muted-foreground">
+                        Pesan ini tampil di halaman tamu.
+                    </p>
+                    <InputError :message="form.errors.welcome_message" />
+                </div>
                 <div class="grid gap-1.5">
                     <Label :for="`${fieldPrefix}-notes`"
                         >Catatan Internal</Label
@@ -587,6 +659,9 @@ const qrOpen = ref(false);
                         placeholder="Catatan operasional admin..."
                         rows="3"
                     />
+                    <p class="text-xs text-muted-foreground">
+                        Hanya admin yang dapat membaca catatan ini.
+                    </p>
                     <InputError :message="form.errors.notes" />
                 </div>
                 <div
@@ -614,6 +689,7 @@ const qrOpen = ref(false);
                         pribadi</Button
                     >
                 </div>
+                <RotateOwnerLink v-if="event" :event-id="event.id" />
             </section>
         </div>
     </form>

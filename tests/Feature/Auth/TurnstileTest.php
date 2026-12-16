@@ -4,11 +4,28 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class TurnstileTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        Http::fake(['challenges.cloudflare.com/*' => fn ($request) => Http::response(['success' => $request['response'] === 'valid-token'])]);
+    }
+
+    public function test_turnstile_requires_a_token_when_enabled(): void
+    {
+        config(['services.turnstile.secret_key' => 'test-secret-key']);
+        foreach (['login.store', 'register.store', 'password.email'] as $route) {
+            $this->post(route($route))->assertSessionHasErrors('cf-turnstile-response');
+        }
+        Http::assertNothingSent();
+    }
 
     public function test_login_fails_with_invalid_turnstile_token(): void
     {

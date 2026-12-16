@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatCount } from '@/lib/utils';
 import { Head, Link } from '@inertiajs/vue3';
 import {
     CalendarDays,
@@ -95,7 +96,7 @@ const statItems = [
 <template>
     <Head title="Dashboard" />
 
-    <div class="flex flex-col gap-6 p-4 sm:p-6">
+    <div class="@container flex flex-col gap-6 p-4 sm:p-6">
         <header
             class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"
         >
@@ -116,19 +117,21 @@ const statItems = [
             </Button>
         </header>
 
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div
+            class="grid grid-cols-2 gap-3 @lg:grid-cols-3 @min-[60rem]:grid-cols-5"
+        >
             <div
                 v-for="s in statItems"
                 :key="s.label"
-                class="rounded-xl border p-5 shadow-xs"
+                class="rounded-xl border p-3 shadow-xs @max-lg:last:col-span-2 @lg:p-4"
                 :class="s.tone"
             >
                 <div
-                    class="flex items-center justify-between text-muted-foreground"
+                    class="flex items-center justify-between gap-1 text-muted-foreground"
                 >
                     <span class="text-xs font-medium">{{ s.label }}</span>
                     <span
-                        class="grid size-9 place-items-center rounded-lg"
+                        class="grid size-8 shrink-0 place-items-center rounded-lg @max-lg:hidden"
                         :class="s.iconTone"
                     >
                         <component
@@ -141,7 +144,7 @@ const statItems = [
                 <p
                     class="mt-3 text-2xl font-bold tracking-tight text-foreground"
                 >
-                    {{ s.value }}
+                    {{ formatCount(s.value) }}
                 </p>
             </div>
         </div>

@@ -6,8 +6,11 @@ use App\Enums\EventCategory;
 use App\Enums\EventStatus;
 use App\Enums\GalleryVisibility;
 use App\Events\EventStatusUpdated;
+use Carbon\CarbonInterface;
 use Database\Factories\EventFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -37,11 +40,15 @@ use function is_array;
  * @property array{primary: string, accent: string, neutral: string}|null $custom_colors
  * @property string|null $cover_path
  * @property string|null $owner_access_token
+ * @property CarbonInterface|null $owner_token_expires_at
  * @property string|null $notes
+ * @property string|null $welcome_message
  * @property bool $is_demo
  * @property Carbon|null $expires_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property-read int|null $total_contributions_count
+ * @property-read int|null $approved_contributions_count
  * @property-read User|null $user
  * @property-read Package|null $package
  * @property-read Theme|null $theme
@@ -49,27 +56,34 @@ use function is_array;
 #[Fillable([
     'user_id', 'package_id', 'theme_id', 'slug', 'category', 'status', 'is_manual_status', 'gallery_visibility',
     'party_one_name', 'party_two_name', 'event_date', 'venue', 'custom_colors',
-    'cover_path', 'notes', 'is_demo', 'expires_at',
+    'cover_path', 'notes', 'welcome_message', 'is_demo', 'expires_at',
 ])]
+#[Hidden(['notes', 'owner_access_token', 'owner_token_expires_at'])]
 class Event extends Model
 {
     /** @use HasFactory<EventFactory> */
     use HasFactory, HasUuids;
 
-    protected $hidden = ['owner_access_token'];
-
     protected static function booted(): void
     {
         static::creating(function (Event $event) {
             $event->owner_access_token ??= Str::random(64);
+            $event->owner_token_expires_at ??= now()->addDays(30);
         });
 
         static::saving(function (Event $event) {
+            if ($event->exists && $event->isDirty('user_id')) {
+                $event->owner_access_token = Str::random(64);
+                $event->owner_token_expires_at = now()->addDays(30);
+            }
+            if ($event->isDirty('package_id')) {
+                $event->unsetRelation('package');
+            }
             $package = $event->package_id
                 ? ($event->relationLoaded('package') ? $event->package : Package::find($event->package_id))
                 : null;
 
-            if ($package && ! $package->allow_custom_theme) {
+            if (! $package?->allow_custom_theme) {
                 $event->theme_id = null;
                 $event->custom_colors = null;
             }
@@ -78,11 +92,14 @@ class Event extends Model
                 return;
             }
 
-            if ($event->event_date && $package && $package->gallery_days > 0) {
+            if ($event->isDirty(['package_id', 'event_date']) && $event->event_date && $package && $package->gallery_days > 0) {
                 $event->expires_at = $event->event_date->copy()->timezone('Asia/Jakarta')->addDays($package->gallery_days)->endOfDay();
             }
 
-            // Jika status tidak diatur manual oleh admin dan status tidak sedang diisi secara eksplisit, sinkronkan otomatis
+            if (! $event->event_date && $event->isDirty('event_date')) {
+                $event->expires_at = null;
+            }
+
             if (! $event->is_manual_status && ! $event->isDirty('status')) {
                 $event->status = $event->resolveAutomaticStatus();
             }
@@ -100,6 +117,7 @@ class Event extends Model
             'custom_colors' => 'array',
             'is_demo' => 'boolean',
             'expires_at' => 'datetime',
+            'owner_token_expires_at' => 'datetime',
         ];
     }
 
@@ -145,19 +163,56 @@ class Event extends Model
             ->get();
     }
 
+    /** @param Builder<Event> $query */
+    #[Scope]
+    protected function matching(Builder $query, string $search): void
+    {
+        if ($search !== '') {
+            $query->whereAny(['party_one_name', 'party_two_name', 'slug', 'venue'], 'like', "%{$search}%");
+        }
+    }
+
     /**
      * @param  Builder<Event>  $query
      * @return Builder<Event>
      */
-    public function scopeActive(Builder $query): Builder
+    #[Scope]
+    protected function active(Builder $query): Builder
     {
         return $query->where('status', EventStatus::Active)
             ->where(fn (Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()));
     }
 
+    public function galleryAvailable(): bool
+    {
+        return $this->status !== EventStatus::Expired
+            && ($this->expires_at === null || $this->expires_at->isFuture());
+    }
+
+    public function displayStatus(): EventStatus
+    {
+        return $this->galleryAvailable() ? $this->status : EventStatus::Expired;
+    }
+
+    public function rotateOwnerLink(): void
+    {
+        $this->owner_access_token = Str::random(64);
+        $this->owner_token_expires_at = now()->addDays(30);
+        $this->saveQuietly();
+    }
+
+    public function ownerUrl(): string
+    {
+        if (! $this->owner_token_expires_at?->isFuture() || ! $this->owner_access_token) {
+            $this->rotateOwnerLink();
+        }
+
+        return route('event.owner', ['event' => $this, 'token' => $this->owner_access_token]);
+    }
+
     public function isOpen(): bool
     {
-        return $this->status === EventStatus::Active
+        return ($this->is_manual_status ? $this->status : $this->resolveAutomaticStatus()) === EventStatus::Active
             && ($this->expires_at === null || $this->expires_at->isFuture());
     }
 
@@ -207,7 +262,7 @@ class Event extends Model
         $today = $now->toDateString();
 
         // 1. Jika masa aktif galeri paket telah lewat, status adalah Expired
-        if ($this->expires_at !== null && $this->expires_at->lt($now)) {
+        if ($this->expires_at !== null && $this->expires_at->lte($now)) {
             return EventStatus::Expired;
         }
 
@@ -249,31 +304,12 @@ class Event extends Model
             $this->update(['status' => $newStatus]);
 
             if ($broadcast) {
-                event(new EventStatusUpdated($this->fresh(['package', 'theme'])));
+                event(new EventStatusUpdated($this->load(['package', 'theme'])));
             }
 
             return true;
         }
 
         return false;
-    }
-
-    /**
-     * Sinkronkan semua acara yang berstatus otomatis.
-     */
-    public static function syncAllAutomaticStatuses(bool $broadcast = true): int
-    {
-        $updatedCount = 0;
-        $events = static::query()
-            ->where('is_manual_status', false)
-            ->get();
-
-        foreach ($events as $event) {
-            if ($event->syncStatus($broadcast)) {
-                $updatedCount++;
-            }
-        }
-
-        return $updatedCount;
     }
 }

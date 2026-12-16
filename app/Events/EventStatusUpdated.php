@@ -5,11 +5,13 @@ namespace App\Events;
 use App\Models\Event;
 use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
+use Illuminate\Contracts\Broadcasting\ShouldRescue;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
-class EventStatusUpdated implements ShouldBroadcastNow
+class EventStatusUpdated implements ShouldBroadcastNow, ShouldRescue
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
@@ -22,8 +24,8 @@ class EventStatusUpdated implements ShouldBroadcastNow
     {
         return [
             new Channel('events.'.$this->event->slug),
-            new Channel('events.'.$this->event->id),
-            new Channel('admin.events'),
+            new PrivateChannel('events.'.$this->event->id.'.owner'),
+            new PrivateChannel('admin.events'),
         ];
     }
 
@@ -40,7 +42,7 @@ class EventStatusUpdated implements ShouldBroadcastNow
         return [
             'event_id' => $this->event->id,
             'slug' => $this->event->slug,
-            'status' => $this->event->status->value,
+            'status' => $this->event->displayStatus()->value,
             'is_open' => $this->event->isOpen(),
             'is_manual_status' => (bool) $this->event->is_manual_status,
         ];

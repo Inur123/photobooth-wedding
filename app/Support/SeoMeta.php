@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Config;
 
 class SeoMeta
 {
@@ -13,7 +14,34 @@ class SeoMeta
 
     public const DEFAULT_TITLE = 'titip.moment — Photobooth Digital Pernikahan & Event | Scan QR dari HP Tamu';
 
-    public const DEFAULT_DESCRIPTION = 'Layanan photobooth digital & QR camera untuk pernikahan, lamaran, ulang tahun, dan event. Tamu cukup scan QR dari HP tanpa aplikasi, foto dengan bingkai estetik, rekam video Reels & voice note, langsung tampil di galeri live real-time.';
+    public const DEFAULT_DESCRIPTION = 'Photobooth digital untuk pernikahan, ulang tahun, dan acara lainnya. Tamu pindai kode QR di HP, lalu kirim foto dan ucapan ke satu album tanpa memasang aplikasi.';
+
+    public const FAQS = [
+        [
+            'question' => 'Apa tamu harus punya akun atau aplikasi?',
+            'answer' => 'Tidak. Tamu bisa memindai kode QR dengan kamera HP atau membuka tautan acara. Izinkan akses kamera untuk berfoto dan mikrofon untuk merekam suara.',
+        ],
+        [
+            'question' => 'Apakah ada mesin atau cetak foto di lokasi?',
+            'answer' => 'Semua foto diambil dari HP tamu dan hasilnya berupa foto digital. Paket tidak mencakup mesin, cetak foto, atau petugas di lokasi.',
+        ],
+        [
+            'question' => 'Siapa yang bisa melihat kiriman tamu?',
+            'answer' => 'Di album publik, tamu bisa melihat kiriman publik yang disetujui. Kiriman privat hanya bisa dilihat pemilik acara, admin, dan pemegang tautan pemilik yang masih berlaku. Pemilik acara bisa menyembunyikan atau menghapus kiriman.',
+        ],
+        [
+            'question' => 'Bolehkah tamu berfoto lebih dari sekali?',
+            'answer' => 'Boleh, selama acara masih menerima kiriman. Pilihan jumlah pose dalam satu bingkai dan durasi video mengikuti paket acara.',
+        ],
+        [
+            'question' => 'Bagaimana kalau sinyal di lokasi lemah?',
+            'answer' => 'Tamu perlu koneksi internet untuk membuka album dan mengirim foto. Tunggu sampai konfirmasi muncul. Jika pengiriman gagal, coba lagi dari halaman yang sama saat koneksi membaik.',
+        ],
+        [
+            'question' => 'Bagaimana cara menyimpan album setelah acara?',
+            'answer' => 'Unduh kiriman sebelum masa aktif galeri berakhir. Jika paketmu mendukung unduhan sekaligus, pilih “Siapkan ZIP” di halaman acara. Setelah siap, pilih “Unduh ZIP” dalam 15 menit. Batas setiap arsip adalah 2 GB.',
+        ],
+    ];
 
     public const DEFAULT_KEYWORDS = 'photobooth digital, photobooth pernikahan, wedding photobooth online, scan qr photobooth, photobox digital hp, galeri pernikahan live, buku tamu digital pernikahan, titip moment, photobooth tanpa mesin, qr camera wedding indonesia';
 
@@ -49,7 +77,7 @@ class SeoMeta
         $component = is_string($page['component'] ?? null) ? $page['component'] : '';
         $props = is_array($page['props'] ?? null) ? $page['props'] : [];
 
-        $baseUrl = rtrim($request->getSchemeAndHttpHost() ?: config('app.url', self::PRODUCTION_URL), '/');
+        $baseUrl = rtrim($request->getSchemeAndHttpHost() ?: Config::string('app.url', self::PRODUCTION_URL), '/');
         $path = '/'.ltrim($request->getPathInfo(), '/');
         $canonicalPath = $path === '/' ? '' : rtrim($path, '/');
         $canonical = $baseUrl.$canonicalPath;
@@ -76,11 +104,11 @@ class SeoMeta
             $jsonLd = self::welcomeJsonLd($baseUrl, $logoUrl, $wordmarkUrl, $defaultOgImage, $props);
         } elseif ($component === 'event/Show') {
             $event = is_array($props['event'] ?? null) ? $props['event'] : [];
-            $isOwnerRoute = ! empty($props['ownerToken']) || str_contains($path, '/owner/');
+            $isOwnerRoute = ! empty($props['ownerView']) || str_contains($path, '/owner/') || str_contains($path, '/album-pemilik');
             $slug = is_string($event['slug'] ?? null) ? $event['slug'] : '';
 
-            $partyOne = trim((string) ($event['party_one_name'] ?? ''));
-            $partyTwo = trim((string) ($event['party_two_name'] ?? ''));
+            $partyOne = is_string($event['party_one_name'] ?? null) ? trim($event['party_one_name']) : '';
+            $partyTwo = is_string($event['party_two_name'] ?? null) ? trim($event['party_two_name']) : '';
             $partyDisplay = $partyOne !== '' && $partyTwo !== ''
                 ? "{$partyOne} & {$partyTwo}"
                 : ($partyOne !== '' ? $partyOne : 'Acara Spesial');
@@ -104,28 +132,33 @@ class SeoMeta
             }
 
             $detailSuffix = count($details) > 0 ? ' ('.implode(' · ', $details).')' : '';
-            $notes = trim((string) ($event['notes'] ?? ''));
+            $welcome = is_string($event['welcome_message'] ?? null) ? trim($event['welcome_message']) : '';
 
-            $description = $notes !== ''
-                ? "{$partyDisplay}{$detailSuffix} — {$notes} Titipkan foto photobox, video Reels, voice note, dan ucapan terbaikmu di titip.moment."
+            $description = $welcome !== ''
+                ? "{$partyDisplay}{$detailSuffix} — {$welcome} Titipkan foto photobox, video Reels, voice note, dan ucapan terbaikmu di titip.moment."
                 : "Titipkan foto photobox, video Reels, voice note, dan ucapan terbaikmu untuk acara {$partyDisplay}{$detailSuffix} langsung dari browser HP di titip.moment.";
 
             if ($slug !== '') {
                 $canonical = "{$baseUrl}/e/{$slug}";
             }
 
-            if ($isOwnerRoute) {
+            if ($isOwnerRoute || ! ($event['indexable'] ?? false)) {
                 $robots = 'noindex, nofollow';
+                $title = 'Album acara | '.self::SITE_NAME;
+                $description = 'Halaman acara titip.moment.';
+                $ogImageAlt = 'titip.moment';
             } else {
                 $jsonLd = self::eventJsonLd($baseUrl, $canonical, $partyDisplay, $description, $defaultOgImage, $logoUrl, $event);
             }
+        } elseif ($component === 'event/Gallery') {
+            $robots = 'noindex, nofollow';
         } elseif ($component === 'TermsOfService') {
-            $title = 'Ketentuan Penggunaan — '.self::SITE_NAME;
+            $title = 'Ketentuan Layanan — '.self::SITE_NAME;
             $description = 'Ketentuan layanan penggunaan platform photobooth digital dan galeri kenangan live titip.moment untuk penyelenggara acara dan tamu.';
-            $jsonLd = [self::breadcrumbJsonLd($baseUrl, 'Ketentuan Penggunaan', $canonical)];
+            $jsonLd = [self::breadcrumbJsonLd($baseUrl, 'Ketentuan Layanan', $canonical)];
         } elseif ($component === 'PrivacyPolicy') {
             $title = 'Kebijakan Privasi — '.self::SITE_NAME;
-            $description = 'Kebijakan privasi, perlindungan data, enkripsi galeri foto, video, dan rekaman suara tamu di platform photobooth digital titip.moment.';
+            $description = 'Pelajari cara titip.moment menyimpan kiriman tamu, siapa yang dapat melihatnya, dan kapan data acara dihapus.';
             $jsonLd = [self::breadcrumbJsonLd($baseUrl, 'Kebijakan Privasi', $canonical)];
         } elseif ($component === 'auth/Login') {
             $title = 'Masuk Akun Penyelenggara — '.self::SITE_NAME;
@@ -177,24 +210,24 @@ class SeoMeta
         $offers = [];
 
         foreach ($packages as $pkg) {
-            if (! is_array($pkg) || ! isset($pkg['price'])) {
+            if (! is_array($pkg) || ! is_numeric($pkg['price'] ?? null)) {
                 continue;
             }
             $price = (int) $pkg['price'];
             $prices[] = $price;
             $offers[] = [
                 '@type' => 'Offer',
-                'name' => (string) ($pkg['name'] ?? 'Paket'),
-                'description' => (string) ($pkg['tagline'] ?? ''),
+                'name' => is_string($pkg['name'] ?? null) ? $pkg['name'] : 'Paket',
+                'description' => is_string($pkg['tagline'] ?? null) ? $pkg['tagline'] : '',
                 'price' => (string) $price,
                 'priceCurrency' => 'IDR',
                 'availability' => 'https://schema.org/InStock',
-                'url' => $baseUrl.'/#harga',
+                'url' => $baseUrl.'/#paket',
             ];
         }
 
         $lowPrice = count($prices) > 0 ? min($prices) : 0;
-        $highPrice = count($prices) > 0 ? max($prices) : 349000;
+        $highPrice = count($prices) > 0 ? max($prices) : 0;
 
         $organization = [
             '@context' => 'https://schema.org',
@@ -244,56 +277,23 @@ class SeoMeta
                 'lowPrice' => (string) $lowPrice,
                 'highPrice' => (string) $highPrice,
                 'priceCurrency' => 'IDR',
-                'offerCount' => max(1, count($offers)),
+                'offerCount' => count($offers),
                 'offers' => $offers,
             ],
         ];
 
+        if ($offers === []) {
+            unset($softwareApp['offers']);
+        }
+
         $faqPage = [
             '@context' => 'https://schema.org',
             '@type' => 'FAQPage',
-            'mainEntity' => [
-                [
-                    '@type' => 'Question',
-                    'name' => 'Apakah tamu perlu download aplikasi dari Play Store / App Store?',
-                    'acceptedAnswer' => [
-                        '@type' => 'Answer',
-                        'text' => 'Sama sekali tidak. Tamu tidak perlu menginstal aplikasi atau membuat akun. Cukup buka kamera HP (Android maupun iPhone), arahkan ke barcode QR, dan halaman web photobooth acaramu langsung terbuka dalam hitungan detik.',
-                    ],
-                ],
-                [
-                    '@type' => 'Question',
-                    'name' => 'Apakah ada mesin fisik atau kru operator yang datang ke lokasi acara?',
-                    'acceptedAnswer' => [
-                        '@type' => 'Answer',
-                        'text' => 'Tidak. titip.moment adalah layanan photobooth 100% digital berbasis web mandiri (self-service). Semua proses dilakukan langsung dari browser ponsel tamu, sehingga hemat biaya sewa mesin jutaan rupiah.',
-                    ],
-                ],
-                [
-                    '@type' => 'Question',
-                    'name' => 'Berapa banyak foto atau video yang bisa dikirim oleh tamu?',
-                    'acceptedAnswer' => [
-                        '@type' => 'Answer',
-                        'text' => 'Tidak ada batasan jumlah foto. Tamu bebas berfoto dengan bingkai acara dan mengirim momen sebanyak-banyaknya selama acara berlangsung tanpa kuota jepretan.',
-                    ],
-                ],
-                [
-                    '@type' => 'Question',
-                    'name' => 'Apakah hasil foto bisa disetel privasi atau dimoderasi oleh pengantin?',
-                    'acceptedAnswer' => [
-                        '@type' => 'Answer',
-                        'text' => 'Bisa. Di dashboard pengelola acara, penyelenggara bebas memilih visibilitas galeri: Publik (semua tamu bisa melihat album) atau Privat (hanya pengantin/penyelenggara yang bisa melihat), serta dapat menyembunyikan atau menghapus kiriman kapan saja.',
-                    ],
-                ],
-                [
-                    '@type' => 'Question',
-                    'name' => 'Bagaimana cara mengunduh semua foto, video, dan suara setelah acara selesai?',
-                    'acceptedAnswer' => [
-                        '@type' => 'Answer',
-                        'text' => 'Pada paket Plus dan Full, penyelenggara cukup login ke dashboard dan klik tombol Download ZIP untuk mengunduh seluruh foto photostrip berbingkai, video Reels, voice note, serta daftar ucapan tertulis dalam satu file arsip.',
-                    ],
-                ],
-            ],
+            'mainEntity' => array_map(static fn (array $item) => [
+                '@type' => 'Question',
+                'name' => $item['question'],
+                'acceptedAnswer' => ['@type' => 'Answer', 'text' => $item['answer']],
+            ], self::FAQS),
         ];
 
         return [$organization, $website, $softwareApp, $faqPage];
@@ -337,7 +337,7 @@ class SeoMeta
             $schema['startDate'] = $event['event_date'];
         }
 
-        $venue = trim((string) ($event['venue'] ?? ''));
+        $venue = is_string($event['venue'] ?? null) ? trim($event['venue']) : '';
         $schema['location'] = [
             '@type' => 'Place',
             'name' => $venue !== '' ? $venue : 'Lokasi Acara',

@@ -12,6 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { eventTheme } from '@/lib/eventTheme';
 
 export type ThemeOption = {
     id: string;
@@ -148,7 +149,7 @@ function resetToThemePalette() {
 </script>
 
 <template>
-    <div class="space-y-3">
+    <div class="@container space-y-3">
         <div class="grid gap-1.5">
             <Label :for="`${idPrefix}-preset`">Tema Warna Acara</Label>
 
@@ -157,7 +158,10 @@ function resetToThemePalette() {
                     :model-value="themeId"
                     @update:model-value="handleThemeChange"
                 >
-                    <SelectTrigger :id="`${idPrefix}-preset`">
+                    <SelectTrigger
+                        :id="`${idPrefix}-preset`"
+                        class="text-left whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-11"
+                    >
                         <SelectValue placeholder="Pilih tema preset..." />
                     </SelectTrigger>
                     <SelectContent>
@@ -169,7 +173,9 @@ function resetToThemePalette() {
                             :key="t.id"
                             :value="String(t.id)"
                         >
-                            <span class="flex items-center gap-2">
+                            <span
+                                class="flex flex-wrap items-center gap-x-2 gap-y-1"
+                            >
                                 <span class="flex items-center -space-x-1">
                                     <span
                                         class="size-3 rounded-full border border-border"
@@ -240,7 +246,7 @@ function resetToThemePalette() {
             </div>
 
             <div v-if="useCustomColors" class="space-y-3 border-t pt-3">
-                <div class="grid gap-3 sm:grid-cols-3">
+                <div class="grid gap-3 @min-[31rem]:grid-cols-3">
                     <div
                         v-for="field in colorFields"
                         :key="field.key"
@@ -292,28 +298,21 @@ function resetToThemePalette() {
                 <InputError :message="customColorsRootError" />
 
                 <div
-                    class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-                    :style="{ backgroundColor: previewColors.neutral }"
+                    class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-foreground"
+                    :style="eventTheme({ colors: previewColors })"
                 >
                     <div class="flex items-center gap-2">
                         <span
                             class="inline-block size-3.5 rounded-full border border-black/15"
                             :style="{ backgroundColor: previewColors.accent }"
                         />
-                        <span
-                            class="text-xs font-semibold"
-                            :style="{ color: previewColors.primary }"
-                        >
+                        <span class="text-xs font-semibold">
                             Pratinjau Warna Halaman Tamu
                         </span>
                     </div>
                     <button
                         type="button"
-                        class="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
-                        :style="{
-                            backgroundColor: previewColors.accent,
-                            color: '#ffffff',
-                        }"
+                        class="inline-flex min-h-11 items-center gap-1 rounded bg-primary px-3 text-xs font-medium text-primary-foreground"
                         @click="resetToThemePalette"
                     >
                         <RotateCcw class="size-3" />

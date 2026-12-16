@@ -110,7 +110,7 @@ class EventStatusSyncTest extends TestCase
             $channels = array_map(fn ($c) => $c->name, $e->broadcastOn());
 
             return in_array('events.'.$event->slug, $channels, true)
-                && in_array('admin.events', $channels, true)
+                && in_array('private-admin.events', $channels, true)
                 && $e->broadcastWith()['status'] === 'closed'
                 && $e->broadcastWith()['is_manual_status'] === true;
         });

@@ -5,7 +5,10 @@ namespace Tests\Feature;
 use App\Enums\EventStatus;
 use App\Enums\GalleryVisibility;
 use App\Models\Event;
+use App\Support\SeoMeta;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
+use RuntimeException;
 use Tests\TestCase;
 
 class SeoTest extends TestCase
@@ -16,7 +19,10 @@ class SeoTest extends TestCase
     {
         $response = $this->get('/');
 
-        $response->assertOk();
+        $response->assertOk()->assertInertia(fn ($page) => $page
+            ->component('Welcome')
+            ->where('faqs', SeoMeta::FAQS)
+            ->where('canRegister', Route::has('register')));
         $response->assertSee('<meta name="description"', false);
         $response->assertSee('property="og:title"', false);
         $response->assertSee('property="og:description"', false);
@@ -28,6 +34,38 @@ class SeoTest extends TestCase
         $response->assertSee('"@type":"WebSite"', false);
         $response->assertSee('"@type":"SoftwareApplication"', false);
         $response->assertSee('"@type":"FAQPage"', false);
+    }
+
+    public function test_public_policy_pages_and_missing_links_do_not_require_an_account(): void
+    {
+        $this->get(route('terms'))->assertOk()->assertInertia(fn ($page) => $page->component('TermsOfService'));
+        $this->get(route('privacy'))->assertOk()->assertInertia(fn ($page) => $page->component('PrivacyPolicy'));
+        $this->get('/missing-public-page')->assertNotFound()->assertInertia(fn ($page) => $page
+            ->component('Error')->where('status', 404)->missing('message'));
+        $this->assertGuest();
+    }
+
+    public function test_unexpected_failures_do_not_expose_internal_details(): void
+    {
+        config(['app.debug' => true]);
+        Route::middleware('web')->get('/test-failure', fn () => throw new RuntimeException('internal-host.example.test'));
+
+        $this->get('/test-failure')->assertServerError()->assertDontSee('internal-host.example.test')
+            ->assertInertia(fn ($page) => $page->component('Error')->where('status', 500)->missing('message'));
+        $this->getJson('/test-failure')->assertServerError()->assertJsonStructure(['message'])
+            ->assertDontSee('internal-host.example.test')->assertJsonMissingPath('trace');
+    }
+
+    public function test_private_gallery_excludes_event_metadata_and_uses_a_script_nonce(): void
+    {
+        $event = Event::factory()->create(['gallery_visibility' => GalleryVisibility::Private]);
+        $response = $this->get(route('event.show', $event))->assertOk()
+            ->assertSee('content="noindex, nofollow"', false)
+            ->assertDontSee('"@type":"Event"', false);
+        $policy = $response->headers->get('Content-Security-Policy');
+        $this->assertMatchesRegularExpression("/script-src 'self' 'nonce-[^']+'/", $policy);
+        $this->assertStringNotContainsString('unsafe-eval', $policy);
+        $this->assertStringNotContainsString('wss://*', $policy);
     }
 
     public function test_public_event_page_renders_dynamic_whatsapp_and_search_meta_tags(): void
@@ -60,7 +98,7 @@ class SeoTest extends TestCase
             'status' => EventStatus::Active,
         ]);
 
-        $response = $this->get("/e/{$event->slug}/owner/secret-owner-token-123");
+        $response = $this->followingRedirects()->get("/e/{$event->slug}/owner/secret-owner-token-123");
 
         $response->assertOk();
         $response->assertSee('content="noindex, nofollow"', false);

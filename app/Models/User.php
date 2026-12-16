@@ -48,11 +48,22 @@ class User extends Authenticatable implements MustVerifyEmail
         'is_active' => true,
     ];
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
+    protected static function booted(): void
+    {
+        static::deleting(fn (User $user) => $user->revokeEventLinks());
+        static::updated(function (User $user) {
+            if ($user->wasChanged('is_active') && ! $user->is_active) {
+                $user->revokeEventLinks();
+            }
+        });
+    }
+
+    private function revokeEventLinks(): void
+    {
+        $this->events()->update(['owner_access_token' => null, 'owner_token_expires_at' => null]);
+    }
+
+    /** @return array<string, string> */
     protected function casts(): array
     {
         return [

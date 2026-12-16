@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatCount } from '@/lib/utils';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
     CalendarDays,
@@ -15,16 +16,9 @@ import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-    Pagination,
-    PaginationEllipsis,
-    PaginationFirst,
-    PaginationLast,
-    PaginationList,
-    PaginationListItem,
-    PaginationNext,
-    PaginationPrev,
-} from '@/components/ui/pagination';
+import DashboardPagination, {
+    type PageInfo,
+} from '@/components/DashboardPagination.vue';
 import { getEcho } from '@/lib/echo';
 
 defineOptions({
@@ -38,7 +32,7 @@ defineOptions({
 
 const props = withDefaults(
     defineProps<{
-        events: {
+        events: PageInfo & {
             data: Array<{
                 id: string;
                 slug: string;
@@ -53,16 +47,6 @@ const props = withDefaults(
                 package: { id: string; name: string } | null;
                 theme: { id: string; name: string } | null;
                 user?: { id: string; name: string; email: string } | null;
-            }>;
-            current_page: number;
-            last_page: number;
-            total: number;
-            from: number | null;
-            to: number | null;
-            links: Array<{
-                url: string | null;
-                label: string;
-                active: boolean;
             }>;
         };
         filters?: {
@@ -88,15 +72,8 @@ function applyFilters(pageNumber?: number) {
 
     router.get('/events', query, {
         preserveState: true,
-        preserveScroll: true,
+        preserveScroll: pageNumber === undefined,
         replace: true,
-        onFinish: () => {
-            window.history.replaceState(
-                window.history.state,
-                '',
-                window.location.pathname,
-            );
-        },
     });
 }
 
@@ -110,7 +87,6 @@ watch(searchQuery, () => {
 
 function clearSearch() {
     searchQuery.value = '';
-    applyFilters();
 }
 
 function goToPage(p: number) {
@@ -136,22 +112,14 @@ const statusLabel: Record<string, string> = {
 };
 
 function deleteEvent(id: string) {
-    router.delete(`/events/${id}`, { preserveScroll: true });
+    router.delete(`/events/${id}`, { preserveState: false });
 }
 
 onMounted(() => {
-    if (window.location.search) {
-        window.history.replaceState(
-            window.history.state,
-            '',
-            window.location.pathname,
-        );
-    }
-
     const echo = getEcho();
     if (!echo) return;
 
-    echo.channel('admin.events').listen(
+    echo.private('admin.events').listen(
         '.EventStatusUpdated',
         (e: {
             event_id: string;
@@ -170,7 +138,7 @@ onMounted(() => {
 onUnmounted(() => {
     const echo = getEcho();
     if (echo) {
-        echo.leaveChannel('admin.events');
+        echo.leave('admin.events');
     }
 });
 </script>
@@ -187,7 +155,7 @@ onUnmounted(() => {
                     Daftar Acara
                 </h1>
                 <p class="mt-0.5 text-sm text-muted-foreground">
-                    {{ events.total }} acara terdaftar di sistem.
+                    {{ formatCount(events.total) }} acara terdaftar di sistem.
                 </p>
             </div>
             <Button class="w-full sm:w-auto" as-child>
@@ -208,12 +176,12 @@ onUnmounted(() => {
                     v-model="searchQuery"
                     type="text"
                     placeholder="Cari nama acara, slug, klien, lokasi..."
-                    class="h-9 pr-8 pl-9 text-xs"
+                    class="h-9 pr-11 pl-9 text-xs"
                 />
                 <button
                     v-if="searchQuery"
                     type="button"
-                    class="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    class="absolute top-1/2 right-0 grid size-11 -translate-y-1/2 place-items-center text-muted-foreground hover:text-foreground"
                     @click="clearSearch"
                 >
                     <X class="size-3.5" />
@@ -222,9 +190,11 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <div class="overflow-hidden rounded-xl border bg-card shadow-xs">
-            <div class="overflow-x-auto">
-                <table class="w-full text-sm">
+        <div
+            class="@container overflow-hidden rounded-xl border bg-card shadow-xs"
+        >
+            <div class="@container">
+                <table class="admin-table w-full text-sm">
                     <thead class="border-b bg-muted/40 text-xs">
                         <tr>
                             <th
@@ -274,7 +244,7 @@ onUnmounted(() => {
                             <td
                                 class="w-12 px-3 py-3.5 text-center text-xs font-semibold text-muted-foreground"
                             >
-                                {{ (events.from ?? 1) + index }}
+                                {{ formatCount((events.from ?? 1) + index) }}
                             </td>
 
                             <td class="px-4 py-3">
@@ -292,17 +262,23 @@ onUnmounted(() => {
                                 </p>
                                 <p
                                     v-if="ev.user"
-                                    class="mt-0.5 text-xs text-brand-muted"
+                                    class="mt-0.5 text-xs text-muted-foreground"
                                 >
                                     Klien: {{ ev.user.name }} ({{
                                         ev.user.email
                                     }})
                                 </p>
                             </td>
-                            <td class="px-4 py-3 text-muted-foreground">
+                            <td
+                                data-label="Paket"
+                                class="px-4 py-3 text-muted-foreground"
+                            >
                                 {{ ev.package?.name ?? 'Belum dipilih' }}
                             </td>
-                            <td class="px-4 py-3 text-muted-foreground">
+                            <td
+                                data-label="Tanggal"
+                                class="px-4 py-3 text-muted-foreground"
+                            >
                                 {{
                                     ev.event_date
                                         ? new Date(
@@ -311,12 +287,12 @@ onUnmounted(() => {
                                         : 'Belum diatur'
                                 }}
                             </td>
-                            <td class="px-4 py-3">
+                            <td data-label="Kiriman" class="px-4 py-3">
                                 <span class="font-semibold text-foreground">{{
-                                    ev.contributions_count
+                                    formatCount(ev.contributions_count)
                                 }}</span>
                             </td>
-                            <td class="px-4 py-3">
+                            <td data-label="Status" class="px-4 py-3">
                                 <div class="flex flex-col items-start gap-1">
                                     <Badge
                                         :variant="
@@ -331,7 +307,7 @@ onUnmounted(() => {
                                     </Badge>
                                     <span
                                         v-if="ev.is_manual_status"
-                                        class="text-[10px] font-semibold text-amber-700 dark:text-amber-400"
+                                        class="text-[10px] font-semibold text-amber-800 dark:text-amber-400"
                                     >
                                         Manual Admin
                                     </span>
@@ -345,9 +321,10 @@ onUnmounted(() => {
                             </td>
                             <td class="px-4 py-3 text-right">
                                 <div
-                                    class="flex items-center justify-end gap-1"
+                                    class="flex flex-wrap items-center justify-end gap-1"
                                 >
                                     <Button
+                                        v-if="ev.status !== 'expired'"
                                         variant="ghost"
                                         size="icon"
                                         as-child
@@ -362,8 +339,10 @@ onUnmounted(() => {
                                                 class="size-4"
                                                 aria-hidden="true"
                                             />
-                                            <span class="sr-only"
-                                                >Lihat acara</span
+                                            <span class="@min-[60rem]:sr-only"
+                                                >Lihat<span class="sr-only">
+                                                    acara</span
+                                                ></span
                                             >
                                         </a>
                                     </Button>
@@ -378,8 +357,10 @@ onUnmounted(() => {
                                                 class="size-4"
                                                 aria-hidden="true"
                                             />
-                                            <span class="sr-only"
-                                                >Edit acara</span
+                                            <span class="@min-[60rem]:sr-only"
+                                                >Edit<span class="sr-only">
+                                                    acara</span
+                                                ></span
                                             >
                                         </Link>
                                     </Button>
@@ -399,6 +380,11 @@ onUnmounted(() => {
                                                 class="size-4"
                                                 aria-hidden="true"
                                             />
+                                            <span class="@min-[60rem]:sr-only"
+                                                >Hapus<span class="sr-only">
+                                                    Acara</span
+                                                ></span
+                                            >
                                         </Button>
                                     </ConfirmDeleteDialog>
                                 </div>
@@ -443,72 +429,12 @@ onUnmounted(() => {
                 </table>
             </div>
 
-            <!-- Pagination Bar -->
-            <div
-                v-if="events.total > 0"
-                class="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-            >
-                <p class="text-xs text-muted-foreground">
-                    Menampilkan
-                    <span class="font-medium text-foreground">{{
-                        events.from ?? 0
-                    }}</span>
-                    sampai
-                    <span class="font-medium text-foreground">{{
-                        events.to ?? 0
-                    }}</span>
-                    dari
-                    <span class="font-medium text-foreground">{{
-                        events.total
-                    }}</span>
-                    acara
-                </p>
-                <Pagination
-                    v-if="events.last_page > 1"
-                    :total="events.total"
-                    :items-per-page="15"
-                    :sibling-count="1"
-                    :default-page="events.current_page"
-                    :page="events.current_page"
-                    show-edges
-                    @update:page="goToPage"
-                >
-                    <PaginationList
-                        v-slot="{ items }"
-                        class="flex items-center gap-1"
-                    >
-                        <PaginationFirst />
-                        <PaginationPrev />
-                        <template v-for="(item, index) in items">
-                            <PaginationListItem
-                                v-if="item.type === 'page'"
-                                :key="index"
-                                :value="item.value"
-                                as-child
-                            >
-                                <Button
-                                    size="sm"
-                                    class="size-8 p-0 text-xs"
-                                    :variant="
-                                        item.value === events.current_page
-                                            ? 'default'
-                                            : 'outline'
-                                    "
-                                >
-                                    {{ item.value }}
-                                </Button>
-                            </PaginationListItem>
-                            <PaginationEllipsis
-                                v-else
-                                :key="item.type"
-                                :index="index"
-                            />
-                        </template>
-                        <PaginationNext />
-                        <PaginationLast />
-                    </PaginationList>
-                </Pagination>
-            </div>
+            <DashboardPagination
+                class="px-3 sm:px-4"
+                :pagination="events"
+                label="acara"
+                @change="goToPage"
+            />
         </div>
     </div>
 </template>

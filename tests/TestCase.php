@@ -2,7 +2,6 @@
 
 namespace Tests;
 
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Laravel\Fortify\Features;
 use RuntimeException;
@@ -20,13 +19,6 @@ abstract class TestCase extends BaseTestCase
         }
 
         return $app;
-    }
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->withoutMiddleware(PreventRequestForgery::class);
     }
 
     protected function skipUnlessFortifyHas(string $feature, ?string $message = null): void

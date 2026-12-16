@@ -18,8 +18,6 @@ class ThemeSeeder extends Seeder
             ['Tinta Malam', 'tinta-malam', 'Gelap · Formal', '#f3ecdd', '#e8b04a', '#14131f'],
         ];
 
-        Theme::query()->whereNotIn('slug', array_column($themes, 1))->delete();
-
         foreach ($themes as $i => [$name, $slug, $mood, $primary, $accent, $neutral]) {
             Theme::updateOrCreate(['slug' => $slug], [
                 'name' => $name,

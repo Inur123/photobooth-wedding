@@ -1,7 +1,11 @@
 import { eventDate, eventName, eventTheme } from '@/lib/eventTheme';
 import type { GuestEvent } from '@/types/event';
 
-export type PhotoSource = HTMLCanvasElement | ImageBitmap | HTMLVideoElement;
+export type PhotoSource =
+    | HTMLCanvasElement
+    | ImageBitmap
+    | HTMLVideoElement
+    | HTMLImageElement;
 type Slot = { x: number; y: number; width: number; height: number };
 
 export function photoboothLayout(count: number) {
@@ -80,7 +84,10 @@ function drawPhoto(
 
 export function drawPhotobooth(
     canvas: HTMLCanvasElement,
-    event: GuestEvent,
+    event: Pick<
+        GuestEvent,
+        'colors' | 'party_one_name' | 'party_two_name' | 'event_date'
+    >,
     count: number,
     shots: PhotoSource[],
     options: {

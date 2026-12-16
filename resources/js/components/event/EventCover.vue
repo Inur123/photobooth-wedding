@@ -20,6 +20,7 @@ const occasion = computed(
         ({
             wedding: 'Pernikahan',
             engagement: 'Pertunangan',
+            corporate: 'Acara Kantor',
             birthday: 'Ulang tahun',
             other: 'Perayaan',
         })[props.event.category],
@@ -81,10 +82,10 @@ onBeforeUnmount(() => clearTimeout(timer));
                     </p>
                 </div>
                 <p
-                    v-if="event.notes"
+                    v-if="event.welcome_message"
                     class="cover-invitation cover-invitation--custom"
                 >
-                    {{ event.notes }}
+                    {{ event.welcome_message }}
                 </p>
                 <p v-else class="cover-invitation">
                     <span class="cover-invitation-full">

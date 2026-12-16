@@ -1,25 +1,34 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { formatCount } from '@/lib/utils';
+import ArchiveDownload, {
+    type ArchiveStatus,
+} from '@/components/ArchiveDownload.vue';
+import RotateOwnerLink from '@/components/RotateOwnerLink.vue';
+import DashboardPagination, {
+    type PageInfo,
+} from '@/components/DashboardPagination.vue';
+import { Head, router, useForm } from '@inertiajs/vue3';
 import {
     CalendarDays,
     Check,
     Clock,
     Copy,
-    Download,
     ExternalLink,
     Eye,
     EyeOff,
+    Film,
     Globe,
     Images,
     Layers,
     Lock,
     MapPin,
+    Mic,
     Package as PackageIcon,
     Palette,
     Sparkles,
     Trash2,
 } from '@lucide/vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue';
 import { toast } from 'vue-sonner';
 import { getEcho } from '@/lib/echo';
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue';
@@ -43,6 +52,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Spinner } from '@/components/ui/spinner';
 import { eventDate } from '@/lib/eventTheme';
+import { show } from '@/routes/client/events';
 
 defineOptions({
     layout: {
@@ -70,17 +80,17 @@ type EventDetail = {
     id: string;
     slug: string;
     status: string;
-    status_label: string;
     party_one_name: string;
     party_two_name: string | null;
     event_date: string | null;
     venue: string | null;
-    notes: string | null;
+    welcome_message: string | null;
     gallery_visibility: string;
     theme_id: string | null;
     custom_colors?: CustomColorsValue | null;
     cover_url: string | null;
     expires_at: string | null;
+    gallery_available: boolean;
 };
 
 type ContributionItem = {
@@ -101,7 +111,9 @@ const props = defineProps<{
     themes: ThemeOption[];
     guestUrl: string;
     galleryUrl: string;
-    ownerUrl: string;
+    ownerUrl: string | null;
+    filter: 'all' | 'approved' | 'hidden';
+    archive: ArchiveStatus;
     eventColors?: { primary: string; accent: string; neutral: string };
     allowedLayouts?: number[];
     stats: {
@@ -109,13 +121,7 @@ const props = defineProps<{
         approved: number;
         hidden: number;
     };
-    contributions: {
-        data: ContributionItem[];
-        current_page: number;
-        last_page: number;
-        total: number;
-        links: Array<{ url: string | null; label: string; active: boolean }>;
-    };
+    contributions: PageInfo & { data: ContributionItem[] };
 }>();
 
 const initialTheme = props.themes.find(
@@ -132,7 +138,7 @@ const form = useForm({
     party_one_name: props.event.party_one_name ?? '',
     party_two_name: props.event.party_two_name ?? '',
     venue: props.event.venue ?? '',
-    notes: props.event.notes ?? '',
+    welcome_message: props.event.welcome_message ?? '',
     gallery_visibility: props.event.gallery_visibility ?? 'public',
     theme_id: props.event.theme_id ? String(props.event.theme_id) : 'none',
     use_custom_colors: Boolean(props.event.custom_colors?.primary),
@@ -200,11 +206,11 @@ onMounted(() => {
     const echo = getEcho();
     if (!echo) return;
 
-    const channel = echo.channel(`events.${props.event.id}`);
+    const channel = echo.private(`events.${props.event.id}.owner`);
 
     const refreshContributions = () => {
         router.reload({
-            only: ['contributions', 'stats'],
+            only: ['contributions', 'stats', 'archive'],
         });
     };
 
@@ -216,7 +222,7 @@ onMounted(() => {
 onUnmounted(() => {
     const echo = getEcho();
     if (echo) {
-        echo.leaveChannel(`events.${props.event.id}`);
+        echo.leave(`events.${props.event.id}.owner`);
     }
 });
 
@@ -257,34 +263,30 @@ function formatRelativeTime(dateStr: string): string {
     return `${Math.floor(diff / 86400)} hari lalu`;
 }
 
-const activeTab = ref<'all' | 'approved' | 'hidden'>('all');
+const moderation = useTemplateRef<HTMLElement>('moderation');
 
-const filteredContributions = computed(() => {
-    let items = props.contributions.data;
-    if (activeTab.value === 'approved') {
-        items = props.contributions.data.filter((c) => c.is_approved);
-    } else if (activeTab.value === 'hidden') {
-        items = props.contributions.data.filter((c) => !c.is_approved);
-    }
-
-    return [...items].sort((a, b) => {
-        const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        if (timeA !== timeB) {
-            return timeB - timeA;
-        }
-        return (b.id || '').localeCompare(a.id || '');
+function filterContributions(filter: typeof props.filter, page = 1) {
+    const query = {
+        ...(filter !== 'all' && { filter }),
+        ...(page > 1 && { page }),
+    };
+    router.get(show.url(props.event.id), query, {
+        onSuccess: () => moderation.value?.scrollIntoView({ block: 'start' }),
+        only: ['filter', 'contributions', 'stats', 'archive'],
+        preserveScroll: true,
+        preserveState: true,
+        replace: true,
     });
-});
+}
 </script>
 
 <template>
     <Head :title="`Kelola Acara - ${event.party_one_name}`" />
 
-    <div class="flex flex-col gap-6 p-4 sm:p-6">
+    <div class="@container flex flex-col gap-6 p-4 wrap-anywhere sm:p-6">
         <!-- Header -->
         <header
-            class="flex flex-col justify-between gap-4 border-b border-border pb-5 sm:flex-row sm:items-center"
+            class="flex flex-col justify-between gap-4 border-b border-border pb-5 @min-[58rem]:flex-row @min-[58rem]:items-center"
         >
             <div>
                 <div class="flex flex-wrap items-center gap-2.5">
@@ -300,7 +302,7 @@ const filteredContributions = computed(() => {
                     <Badge
                         :variant="statusVariantMap[event.status] ?? 'secondary'"
                     >
-                        {{ statusLabelMap[event.status] ?? event.status_label }}
+                        {{ statusLabelMap[event.status] ?? event.status }}
                     </Badge>
                 </div>
                 <div
@@ -323,13 +325,14 @@ const filteredContributions = computed(() => {
 
             <!-- Header Quick Actions -->
             <div
-                class="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center"
+                v-if="event.gallery_available"
+                class="grid w-full grid-cols-1 gap-2 @min-[25rem]:grid-cols-2 @min-[58rem]:w-[26rem] @min-[58rem]:shrink-0 [&>button]:h-11"
             >
                 <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                    class="h-11 w-full justify-center"
                     @click="copyLink(guestUrl, 'photobooth tamu')"
                 >
                     <Copy class="mr-1.5 size-3.5" />
@@ -339,7 +342,7 @@ const filteredContributions = computed(() => {
                     type="button"
                     variant="default"
                     size="sm"
-                    class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                    class="h-11 w-full justify-center"
                     as-child
                 >
                     <a
@@ -356,7 +359,7 @@ const filteredContributions = computed(() => {
                     type="button"
                     variant="outline"
                     size="sm"
-                    class="h-10 w-full justify-center sm:h-9 sm:w-auto"
+                    class="h-11 w-full justify-center"
                     as-child
                 >
                     <a
@@ -369,15 +372,22 @@ const filteredContributions = computed(() => {
                         Buka Galeri Pemilik
                     </a>
                 </Button>
+                <RotateOwnerLink :event-id="event.id" />
             </div>
+            <p v-else class="text-sm text-muted-foreground">
+                Masa aktif galeri sudah berakhir. Tautan album dan unduhan tidak
+                tersedia.
+            </p>
         </header>
 
         <!-- Main Content: 2-Column Responsive Layout -->
-        <div class="grid gap-6 lg:grid-cols-12 lg:items-start">
+        <div
+            class="grid grid-cols-1 gap-6 @min-[59rem]:grid-cols-12 @min-[59rem]:items-start"
+        >
             <!-- Left Column: Edit Form -->
-            <section class="space-y-6 lg:col-span-7">
+            <section class="min-w-0 space-y-6 @min-[59rem]:col-span-7">
                 <form
-                    class="rounded-2xl border border-border bg-card p-5 shadow-xs sm:p-6"
+                    class="@container rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6"
                     @submit.prevent="submitForm"
                 >
                     <div class="border-b border-border pb-4">
@@ -391,7 +401,9 @@ const filteredContributions = computed(() => {
                     </div>
 
                     <div class="mt-5 space-y-4">
-                        <div class="grid gap-4 sm:grid-cols-2">
+                        <div
+                            class="grid grid-cols-1 gap-4 @min-[31rem]:grid-cols-2"
+                        >
                             <div class="grid gap-1.5">
                                 <Label for="client-party-one">
                                     Nama Mempelai / Pihak Pertama
@@ -434,7 +446,9 @@ const filteredContributions = computed(() => {
                             </div>
                         </div>
 
-                        <div class="grid gap-4 sm:grid-cols-2">
+                        <div
+                            class="grid grid-cols-1 gap-4 @min-[31rem]:grid-cols-2"
+                        >
                             <div class="grid gap-1.5">
                                 <div class="flex items-center justify-between">
                                     <Label for="client-event-date">
@@ -496,14 +510,16 @@ const filteredContributions = computed(() => {
                             </Label>
                             <Textarea
                                 id="client-notes"
-                                v-model="form.notes"
+                                v-model="form.welcome_message"
                                 placeholder="Tuliskan ucapan terima kasih atau instruksi untuk tamu yang hadir..."
                                 rows="3"
                             />
                             <p class="text-xs text-muted-foreground">
                                 Pesan ini tampil di halaman sambutan photobooth.
                             </p>
-                            <InputError :message="form.errors.notes" />
+                            <InputError
+                                :message="form.errors.welcome_message"
+                            />
                         </div>
 
                         <div class="grid gap-4 border-t border-border pt-5">
@@ -517,11 +533,10 @@ const filteredContributions = computed(() => {
                                     </SelectTrigger>
                                     <SelectContent>
                                         <SelectItem value="public">
-                                            Publik (semua tamu saling lihat)
+                                            Publik untuk semua tamu
                                         </SelectItem>
                                         <SelectItem value="private">
-                                            Privat (hanya Anda yang dapat
-                                            melihat)
+                                            Privat untuk pemilik
                                         </SelectItem>
                                     </SelectContent>
                                 </Select>
@@ -604,12 +619,14 @@ const filteredContributions = computed(() => {
             </section>
 
             <!-- Right Column: Package Info & Moderation -->
-            <aside class="space-y-6 lg:col-span-5">
+            <aside class="min-w-0 space-y-6 @min-[59rem]:col-span-5">
                 <!-- Package Details Card -->
                 <div
-                    class="rounded-2xl border border-border bg-card p-5 shadow-xs sm:p-6"
+                    class="@container rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6"
                 >
-                    <div class="flex items-start justify-between gap-3">
+                    <div
+                        class="flex flex-wrap items-start justify-between gap-3"
+                    >
                         <div>
                             <span
                                 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
@@ -626,10 +643,7 @@ const filteredContributions = computed(() => {
                             variant="outline"
                             class="border-primary/20 bg-primary/5 text-primary"
                         >
-                            {{
-                                statusLabelMap[event.status] ??
-                                event.status_label
-                            }}
+                            {{ statusLabelMap[event.status] ?? event.status }}
                         </Badge>
                     </div>
 
@@ -716,21 +730,12 @@ const filteredContributions = computed(() => {
                     <!-- ZIP Download Feature -->
                     <div class="mt-4 border-t border-border pt-4">
                         <template v-if="package.allow_zip_download">
-                            <Button as-child variant="default" class="w-full">
-                                <a
-                                    :href="`/my-events/${event.id}/download-zip`"
-                                    download
-                                >
-                                    <Download class="mr-2 size-4" />
-                                    Unduh Semua Foto (ZIP)
-                                </a>
-                            </Button>
-                            <p
-                                class="mt-1.5 text-center text-[11px] text-muted-foreground"
-                            >
-                                Unduh seluruh kiriman foto beresolusi penuh yang
-                                disetujui.
-                            </p>
+                            <ArchiveDownload
+                                :event-id="event.id"
+                                :archive="archive"
+                                :empty="!stats.approved"
+                                :expired="!event.gallery_available"
+                            />
                         </template>
                         <div
                             v-else
@@ -755,22 +760,24 @@ const filteredContributions = computed(() => {
 
                 <!-- Guest Photo Moderation Card -->
                 <div
-                    class="rounded-2xl border border-border bg-card p-5 shadow-xs sm:p-6"
+                    ref="moderation"
+                    class="@container scroll-mt-20 rounded-2xl border border-border bg-card p-4 shadow-xs sm:p-6"
                 >
                     <div
-                        class="flex items-center justify-between border-b border-border pb-4"
+                        class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4"
                     >
                         <div>
                             <h2 class="text-base font-semibold text-foreground">
                                 Moderasi Momen Tamu
                             </h2>
                             <p class="text-xs text-muted-foreground">
-                                {{ stats.total }} kiriman ·
-                                {{ stats.approved }} tampil ·
-                                {{ stats.hidden }} disembunyikan
+                                {{ formatCount(stats.total) }} kiriman ·
+                                {{ formatCount(stats.approved) }} disetujui ·
+                                {{ formatCount(stats.hidden) }} disembunyikan
                             </p>
                         </div>
                         <Button
+                            v-if="event.gallery_available"
                             type="button"
                             variant="ghost"
                             size="sm"
@@ -784,50 +791,60 @@ const filteredContributions = computed(() => {
                     </div>
 
                     <!-- Filter Tabs -->
-                    <div class="mt-4 flex gap-1.5">
+                    <div class="mt-4 flex flex-wrap gap-1.5">
                         <Button
                             type="button"
                             size="sm"
-                            :variant="
-                                activeTab === 'all' ? 'default' : 'outline'
-                            "
-                            class="h-7 text-xs"
-                            @click="activeTab = 'all'"
+                            :variant="filter === 'all' ? 'default' : 'outline'"
+                            class="min-h-11 text-xs"
+                            :aria-pressed="filter === 'all'"
+                            @click="filterContributions('all')"
                         >
-                            Semua ({{ stats.total }})
+                            Semua ({{ formatCount(stats.total) }})
                         </Button>
                         <Button
                             type="button"
                             size="sm"
                             :variant="
-                                activeTab === 'approved' ? 'default' : 'outline'
+                                filter === 'approved' ? 'default' : 'outline'
                             "
-                            class="h-7 text-xs"
-                            @click="activeTab = 'approved'"
+                            class="min-h-11 text-xs"
+                            :aria-pressed="filter === 'approved'"
+                            @click="filterContributions('approved')"
                         >
-                            Tampil ({{ stats.approved }})
+                            Disetujui ({{ formatCount(stats.approved) }})
                         </Button>
                         <Button
                             type="button"
                             size="sm"
                             :variant="
-                                activeTab === 'hidden' ? 'default' : 'outline'
+                                filter === 'hidden' ? 'default' : 'outline'
                             "
-                            class="h-7 text-xs"
-                            @click="activeTab = 'hidden'"
+                            class="min-h-11 text-xs"
+                            :aria-pressed="filter === 'hidden'"
+                            @click="filterContributions('hidden')"
                         >
-                            Disembunyikan ({{ stats.hidden }})
+                            Disembunyikan ({{ formatCount(stats.hidden) }})
                         </Button>
                     </div>
 
                     <!-- Empty state -->
                     <div
-                        v-if="filteredContributions.length === 0"
+                        v-if="!contributions.data.length"
                         class="flex flex-col items-center justify-center py-10 text-center text-xs text-muted-foreground"
                     >
                         <Images class="size-8 text-muted-foreground/40" />
-                        <p class="mt-2 font-medium">Belum ada kiriman tamu</p>
-                        <p class="mt-0.5 text-muted-foreground/80">
+                        <p class="mt-2 font-medium">
+                            {{
+                                stats.total
+                                    ? 'Tidak ada kiriman dengan status ini.'
+                                    : 'Belum ada kiriman tamu'
+                            }}
+                        </p>
+                        <p
+                            v-if="!stats.total && event.gallery_available"
+                            class="mt-0.5 text-muted-foreground/80"
+                        >
                             Bagikan tautan acara agar tamu dapat mengirimkan
                             foto dan ucapan mereka.
                         </p>
@@ -836,19 +853,33 @@ const filteredContributions = computed(() => {
                     <!-- Contribution Items Grid -->
                     <div v-else class="mt-4 space-y-3">
                         <article
-                            v-for="c in filteredContributions"
+                            v-for="c in contributions.data"
                             :key="c.id"
-                            class="flex items-start gap-3 rounded-xl border border-border bg-card p-3 transition hover:bg-muted/10"
+                            class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-xl border border-border bg-card p-3 transition hover:bg-muted/10"
                         >
                             <!-- Thumbnail -->
                             <a
-                                v-if="c.file_url || c.thumbnail_url"
-                                :href="c.file_url ?? c.thumbnail_url ?? '#'"
+                                v-if="
+                                    event.gallery_available &&
+                                    c.is_approved &&
+                                    c.file_url
+                                "
+                                :href="c.file_url"
+                                :aria-label="`Buka ${c.type === 'voice' ? 'rekaman suara' : c.type === 'video' ? 'video' : 'foto'} dari ${c.guest_name || 'tamu'}`"
                                 target="_blank"
-                                class="shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
+                                rel="noopener noreferrer"
+                                class="grid size-13 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-muted"
                             >
+                                <Mic v-if="c.type === 'voice'" class="size-5" />
+                                <Film
+                                    v-else-if="
+                                        c.type === 'video' && !c.thumbnail_url
+                                    "
+                                    class="size-5"
+                                />
                                 <img
-                                    :src="c.thumbnail_url ?? c.file_url ?? ''"
+                                    v-else
+                                    :src="c.thumbnail_url ?? c.file_url"
                                     :alt="`Kiriman dari ${c.guest_name || 'Tamu'}`"
                                     width="52"
                                     height="52"
@@ -864,12 +895,12 @@ const filteredContributions = computed(() => {
                             </div>
 
                             <!-- Meta & Message -->
-                            <div class="min-w-0 flex-1">
+                            <div class="min-w-0">
                                 <div
-                                    class="flex items-center justify-between gap-1.5"
+                                    class="flex flex-wrap items-center justify-between gap-1.5"
                                 >
                                     <p
-                                        class="notranslate truncate text-xs font-semibold text-foreground"
+                                        class="notranslate text-sm font-semibold text-foreground"
                                         translate="no"
                                     >
                                         {{ c.guest_name || 'Tamu Tanpa Nama' }}
@@ -882,125 +913,106 @@ const filteredContributions = computed(() => {
                                 </div>
                                 <p
                                     v-if="c.message"
-                                    class="mt-0.5 line-clamp-2 text-xs text-muted-foreground"
+                                    class="mt-1 text-sm whitespace-pre-line text-muted-foreground"
                                 >
                                     {{ c.message }}
                                 </p>
-
-                                <!-- Moderation Actions -->
+                            </div>
+                            <!-- Moderation Actions -->
+                            <div
+                                class="col-span-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
+                            >
                                 <div
-                                    class="mt-2 flex items-center justify-between gap-2 border-t border-border/60 pt-2"
+                                    class="flex flex-wrap items-center gap-1.5"
                                 >
-                                    <div
-                                        class="flex flex-wrap items-center gap-1.5"
+                                    <Badge
+                                        :variant="
+                                            c.is_approved
+                                                ? 'default'
+                                                : 'secondary'
+                                        "
+                                        class="px-2 py-0 text-[10px] font-normal"
                                     >
-                                        <Badge
-                                            :variant="
-                                                c.is_approved
-                                                    ? 'default'
-                                                    : 'secondary'
-                                            "
-                                            class="px-2 py-0 text-[10px] font-normal"
-                                        >
-                                            {{
-                                                c.is_approved
-                                                    ? 'Tampil di Galeri'
-                                                    : 'Disembunyikan'
-                                            }}
-                                        </Badge>
-                                        <Badge
-                                            variant="outline"
-                                            class="px-1.5 py-0 text-[10px] font-normal"
-                                            :class="
+                                        {{
+                                            c.is_approved
+                                                ? c.visibility === 'private'
+                                                    ? 'Disetujui'
+                                                    : 'Tampil di Galeri'
+                                                : 'Disembunyikan'
+                                        }}
+                                    </Badge>
+                                    <Badge
+                                        variant="outline"
+                                        class="px-1.5 py-0 text-[10px] font-normal"
+                                        :class="
+                                            c.visibility === 'private'
+                                                ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                                : 'border-slate-200 bg-slate-50 text-slate-600'
+                                        "
+                                    >
+                                        <component
+                                            :is="
                                                 c.visibility === 'private'
-                                                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                                    : 'border-slate-200 bg-slate-50 text-slate-600'
+                                                    ? Lock
+                                                    : Globe
                                             "
-                                        >
-                                            <component
-                                                :is="
-                                                    c.visibility === 'private'
-                                                        ? Lock
-                                                        : Globe
-                                                "
-                                                class="mr-1 size-2.5"
-                                            />
-                                            {{
-                                                c.visibility === 'private'
-                                                    ? 'Privat'
-                                                    : 'Publik'
-                                            }}
-                                        </Badge>
-                                    </div>
+                                            class="mr-1 size-2.5"
+                                        />
+                                        {{
+                                            c.visibility === 'private'
+                                                ? 'Privat'
+                                                : 'Publik'
+                                        }}
+                                    </Badge>
+                                </div>
 
-                                    <div class="flex items-center gap-1.5">
+                                <div class="flex items-center gap-1.5">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        class="h-11 px-2 text-xs"
+                                        @click="toggleContribution(c.id)"
+                                    >
+                                        <component
+                                            :is="c.is_approved ? EyeOff : Eye"
+                                            class="mr-1 size-3"
+                                        />
+                                        {{
+                                            c.is_approved
+                                                ? 'Sembunyikan'
+                                                : c.visibility === 'private'
+                                                  ? 'Setujui'
+                                                  : 'Tampilkan'
+                                        }}
+                                    </Button>
+
+                                    <ConfirmDeleteDialog
+                                        title="Hapus Momen Tamu?"
+                                        description="Kiriman ini akan dihapus permanen dari galeri acaramu."
+                                        @confirm="destroyContribution(c.id)"
+                                    >
                                         <Button
                                             type="button"
-                                            variant="outline"
+                                            variant="ghost"
                                             size="sm"
-                                            class="h-7 px-2 text-xs"
-                                            @click="toggleContribution(c.id)"
+                                            :aria-label="`Hapus kiriman dari ${c.guest_name || 'tamu'}`"
+                                            class="size-11 shrink-0 px-2 text-destructive hover:text-destructive"
                                         >
-                                            <component
-                                                :is="
-                                                    c.is_approved ? EyeOff : Eye
-                                                "
-                                                class="mr-1 size-3"
-                                            />
-                                            {{
-                                                c.is_approved
-                                                    ? 'Sembunyikan'
-                                                    : 'Tampilkan'
-                                            }}
+                                            <Trash2 class="size-3.5" />
                                         </Button>
-
-                                        <ConfirmDeleteDialog
-                                            title="Hapus Momen Tamu?"
-                                            description="Foto dan ucapan ini akan dihapus permanen dari galeri acaramu."
-                                            @confirm="destroyContribution(c.id)"
-                                        >
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                class="h-7 px-2 text-destructive hover:text-destructive"
-                                            >
-                                                <Trash2 class="size-3.5" />
-                                            </Button>
-                                        </ConfirmDeleteDialog>
-                                    </div>
+                                    </ConfirmDeleteDialog>
                                 </div>
                             </div>
                         </article>
                     </div>
 
-                    <!-- Pagination -->
-                    <div
-                        v-if="
-                            contributions.links &&
-                            contributions.links.length > 3
-                        "
-                        class="mt-4 flex flex-wrap items-center justify-center gap-1 border-t border-border pt-3"
-                    >
-                        <Button
-                            v-for="(link, i) in contributions.links"
-                            :key="i"
-                            size="sm"
-                            :variant="link.active ? 'default' : 'outline'"
-                            :disabled="!link.url"
-                            class="h-7 px-2.5 text-xs"
-                            as-child
-                        >
-                            <Link
-                                v-if="link.url"
-                                :href="link.url"
-                                preserve-scroll
-                            >
-                                <span v-html="link.label" />
-                            </Link>
-                            <span v-else v-html="link.label" />
-                        </Button>
-                    </div>
+                    <DashboardPagination
+                        class="mt-4"
+                        :pagination="contributions"
+                        label="kiriman"
+                        @change="filterContributions(filter, $event)"
+                    />
                 </div>
             </aside>
         </div>

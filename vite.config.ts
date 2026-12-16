@@ -18,6 +18,7 @@ export default defineConfig({
                 bunny('Playfair Display', {
                     weights: [500, 600, 700],
                 }),
+                bunny('Caveat', { weights: [600] }),
                 bunny('DM Mono', {
                     weights: [400, 500],
                 }),

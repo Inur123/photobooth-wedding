@@ -18,6 +18,107 @@ class AdminPanelTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_moderation_pages_events_before_loading_one_album(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $target = Event::factory()->create(['slug' => 'album-target', 'created_at' => now()->subDay()]);
+        Event::factory()->count(12)->create();
+        Contribution::factory()->for($target)->count(21)->wish()->create();
+
+        $this->actingAs($admin)->get('/contributions')->assertInertia(fn ($page) => $page
+            ->has('events', 12)->where('pagination.total', 13)->missing('contributions'));
+        $this->get('/contributions?page=99')->assertInertia(fn ($page) => $page
+            ->has('events', 1)->where('pagination.current_page', 2)->where('events.0.id', $target->id));
+        $this->get('/contributions?search=album-target')->assertInertia(fn ($page) => $page
+            ->has('events', 1)->where('events.0.total_count', 21));
+        $this->get('/contributions?event='.$target->id.'&eventPage=2&page=2')->assertInertia(fn ($page) => $page
+            ->has('events', 1)->has('contributions.data', 1)->where('eventPage', 2)->where('counts.approved', 21));
+    }
+
+    public function test_client_picker_limits_results_keeps_the_current_owner_and_searches_all_clients(): void
+    {
+        $admin = User::factory()->admin()->create(['name' => 'Admin Test']);
+        User::factory()->count(26)->create(['name' => 'Akun Uji']);
+        $owner = User::factory()->create(['name' => 'Zara', 'email' => 'zara@example.test']);
+        $event = Event::factory()->for($owner)->create();
+
+        $this->actingAs($admin)->get('/events/create')->assertInertia(fn ($page) => $page->has('clients', 25));
+        $this->get(route('events.edit', $event))->assertInertia(fn ($page) => $page
+            ->has('clients', 25)->where('clients.0.id', $owner->id));
+        $this->getJson('/events/clients?search=zara@example.test')->assertOk()
+            ->assertExactJson([$owner->only(['id', 'name', 'email'])]);
+        $this->getJson('/events/clients?search=Admin%20Test')->assertOk()->assertJsonCount(0);
+        $this->actingAs($owner)->getJson('/events/clients')->assertForbidden();
+    }
+
+    public function test_expired_album_is_not_displayed_as_active_even_if_manually_opened(): void
+    {
+        $event = Event::factory()->create(['expires_at' => now()->subDay()]);
+        $this->actingAs(User::factory()->admin()->create())->get('/dashboard')
+            ->assertInertia(fn ($page) => $page
+                ->where('stats.active_events', 0)
+                ->where('recent_events.0.status', 'expired'));
+        $this->get('/events')->assertInertia(fn ($page) => $page->where('events.data.0.status', 'expired'));
+        $this->get('/contributions')->assertInertia(fn ($page) => $page->where('events.0.status', 'expired'));
+        $this->get(route('events.edit', $event))->assertInertia(fn ($page) => $page
+            ->where('event.status', 'active')
+            ->where('event.display_status', 'expired')
+            ->where('ownerUrl', null));
+        $this->assertSame(EventStatus::Active, $event->refresh()->status);
+    }
+
+    public function test_editing_an_event_preserves_its_retired_package_and_colors(): void
+    {
+        $package = Package::factory()->create(['is_active' => false, 'allow_custom_theme' => true]);
+        $theme = Theme::factory()->create(['is_active' => false]);
+        $colors = ['primary' => '#123456', 'accent' => '#653210', 'neutral' => '#eeeeee'];
+        $event = Event::factory()->for($package)->for($theme)->create([
+            'custom_colors' => $colors,
+            'notes' => 'Catatan admin',
+            'welcome_message' => 'Sambutan tamu',
+        ]);
+        $this->actingAs(User::factory()->admin()->create())
+            ->get(route('events.edit', $event))
+            ->assertInertia(fn ($page) => $page
+                ->where('event.notes', 'Catatan admin')
+                ->where('packages.0.id', $package->id)
+                ->where('packages.0.is_active', false)
+                ->where('themes.0.id', $theme->id));
+
+        $data = [
+            'category' => 'wedding',
+            'party_one_name' => $event->party_one_name,
+            'gallery_visibility' => 'public',
+            'status' => 'active',
+            'package_id' => $package->id,
+            'venue' => 'Gedung baru',
+        ];
+        $this->put(route('events.update', $event), $data)->assertSessionHasNoErrors();
+        $event->refresh();
+        $this->assertSame('Gedung baru', $event->venue);
+        $this->assertSame($theme->id, $event->theme_id);
+        $this->assertEquals($colors, $event->custom_colors);
+        $this->assertSame('Sambutan tamu', $event->welcome_message);
+        $this->post(route('events.store'), $data)->assertSessionHasErrors('package_id');
+        $this->put(route('events.update', Event::factory()->create()), $data)->assertSessionHasErrors('package_id');
+    }
+
+    public function test_admin_returns_to_the_last_available_page_after_deletion(): void
+    {
+        $event = Event::factory()->create();
+        Contribution::factory()->for($event)->wish()->count(20)->create();
+        $last = Contribution::factory()->for($event)->wish()->create(['created_at' => now()->subHour()]);
+        $url = '/contributions?event='.$event->id.'&filter=approved&page=2';
+        $this->actingAs(User::factory()->admin()->create())->get($url)
+            ->assertInertia(fn ($page) => $page
+                ->where('contributions.data.0.id', $last->id)
+                ->where('contributions.prev_page_url', fn ($url) => str_contains($url, 'event='.$event->id) && str_contains($url, 'filter=approved')));
+        $this->from($url)->delete('/contributions/'.$last->id)->assertRedirect($url);
+        $this->get($url)->assertInertia(fn ($page) => $page
+            ->where('contributions.current_page', 1)
+            ->has('contributions.data', 20));
+    }
+
     public function test_admin_can_view_dashboard_packages_events_and_contributions_using_uuids_and_clean_urls(): void
     {
         $admin = User::factory()->admin()->create();

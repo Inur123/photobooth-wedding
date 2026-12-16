@@ -9,26 +9,44 @@ use App\Http\Requests\StoreContributionRequest;
 use App\Jobs\ProcessContributionMedia;
 use App\Models\Event;
 use App\Support\EventAccess;
+use App\Support\GalleryPreviews;
+use App\Support\MediaRemoval;
+use App\Support\RecordingInspector;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use League\Flysystem\FilesystemException;
 
 class EventExperienceController extends Controller
 {
-    public function showOwner(Request $request, Event $event, string $token, string $section = 'album'): Response
+    public function showOwner(Request $request, Event $event, string $token, string $section = 'album'): RedirectResponse
     {
-        abort_unless($event->owner_access_token && hash_equals($event->owner_access_token, $token), 404);
-
+        abort_unless(EventAccess::linkValid($event) && hash_equals((string) $event->owner_access_token, $token), 404);
+        $request->session()->regenerate();
         $request->session()->put('event_owner.'.$event->id, hash('sha256', $token));
 
-        return Inertia::render('event/Show', $this->experiencePayload(
-            $request,
-            $event,
-            $section,
-            isOwner: true,
-            ownerToken: $token,
-        ));
+        return redirect()->route('event.owner.album', ['event' => $event, 'section' => $section])
+            ->withHeaders(['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
+    }
+
+    public function ownerAlbum(Request $request, Event $event, string $section = 'album'): Response
+    {
+        abort_unless($event->galleryAvailable() && EventAccess::canViewPrivate($request, $event), 404);
+
+        return Inertia::render('event/Show', $this->experiencePayload($request, $event, $section, isOwner: true));
+    }
+
+    public function rotateOwner(Request $request, Event $event): RedirectResponse
+    {
+        abort_unless($this->authenticatedUser($request)->is_admin || $event->user_id === $this->authenticatedUser($request)->id, 403);
+        $event->rotateOwnerLink();
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Tautan pribadi lama sudah dicabut.']);
+
+        return back();
     }
 
     public function show(Request $request, Event $event, string $section = 'cover'): Response
@@ -38,23 +56,22 @@ class EventExperienceController extends Controller
             $event,
             $section,
             isOwner: false,
-            ownerToken: null,
         ));
     }
 
     public function store(StoreContributionRequest $request, Event $event): RedirectResponse
     {
         $data = $request->validated();
-        $type = ContributionType::from($data['type']);
+        $type = ContributionType::from($request->string('type')->toString());
 
         // Idempotency: jika client_upload_id sudah ada, kembalikan sukses tanpa buat ulang
-        $clientUploadId = $request->input('client_upload_id');
+        $clientUploadId = $data['client_upload_id'] ?? null;
         if ($clientUploadId) {
             $existing = $event->contributions()->where('client_upload_id', $clientUploadId)->first();
             if ($existing) {
                 Inertia::flash('toast', ['type' => 'success', 'message' => 'Momenmu sudah berhasil dititipkan.']);
 
-                return back();
+                return $this->afterSubmission($request, $event, $type);
             }
         }
 
@@ -73,28 +90,50 @@ class EventExperienceController extends Controller
             'processing_status' => $type === ContributionType::Photo ? 'pending' : 'done',
         ];
 
-        if ($request->hasFile('file')) {
-            $file = $request->file('file');
-            $detectedMime = $file->getMimeType();
+        if (($data['file'] ?? null) instanceof UploadedFile) {
+            $file = $data['file'];
+            if ($type === ContributionType::Video || $type === ContributionType::Voice) {
+                $limit = $type === ContributionType::Voice ? 60 : ($event->package?->resolvedVideoMaxSeconds() ?? 0);
+                $contribution['duration_seconds'] = app(RecordingInspector::class)->duration($file, $type, $limit);
+            }
+            $detectedMime = $file->getMimeType() ?? 'application/octet-stream';
             $mimeType = ($type === ContributionType::Voice && str_starts_with($detectedMime, 'video/'))
                 ? 'audio/'.substr($detectedMime, 6)
                 : $detectedMime;
+            try {
+                $path = $file->store("photobooth/events/{$event->id}/{$type->value}", 'r2');
+            } catch (FilesystemException $failure) {
+                report($failure);
+                $path = false;
+            }
+            if (! $path) {
+                throw ValidationException::withMessages(['file' => 'Penyimpanan gagal. Silakan coba lagi.']);
+            }
             $contribution += [
-                'file_path' => $file->store("photobooth/events/{$event->id}/{$type->value}", 'r2'),
+                'file_path' => $path,
                 'mime_type' => $mimeType,
                 'size_bytes' => $file->getSize(),
             ];
         }
 
-        $newContribution = $event->contributions()->create($contribution);
+        try {
+            $newContribution = $event->contributions()->create($contribution);
+        } catch (\Throwable $exception) {
+            MediaRemoval::schedule('r2', $contribution['file_path'] ?? null);
+            if ($exception instanceof UniqueConstraintViolationException && $clientUploadId) {
+                if ($event->contributions()->where('client_upload_id', $clientUploadId)->exists()) {
+                    return $this->afterSubmission($request, $event, $type);
+                }
+                throw ValidationException::withMessages(['client_upload_id' => 'Buka ulang formulir kiriman ini.']);
+            }
+            throw $exception;
+        }
 
-        // Dispatch kompresi foto ke queue (async, tidak memblokir respons)
         if ($type === ContributionType::Photo && $newContribution->file_path) {
             ProcessContributionMedia::dispatch($newContribution);
         }
 
-        // Siarkan secara real-time via Laravel Reverb (foto/video/wish langsung muncul di layar)
-        if ($newContribution->is_approved) {
+        if ($newContribution->is_approved && $type !== ContributionType::Photo) {
             event(new ContributionCreated($newContribution->load('event')));
         }
 
@@ -105,10 +144,25 @@ class EventExperienceController extends Controller
                 : 'Terima kasih! Momenmu berhasil dititipkan.',
         ]);
 
-        return back();
+        return $this->afterSubmission($request, $event, $type);
     }
 
-    /** Public (or admin-only when private) gallery of approved contributions. */
+    private function afterSubmission(StoreContributionRequest $request, Event $event, ContributionType $type): RedirectResponse
+    {
+        $section = match ($type) {
+            ContributionType::Photo => 'album',
+            ContributionType::Video => 'reels',
+            ContributionType::Voice, ContributionType::Wish => 'catatan',
+        };
+        $owner = $request->boolean('owner_view') && EventAccess::canViewPrivate($request, $event);
+        $params = ['event' => $event, 'section' => $section];
+        if ($section === 'album' && $request->validated('view') === 'grid') {
+            $params['view'] = 'grid';
+        }
+
+        return to_route($owner ? 'event.owner.album' : 'event.section', $params);
+    }
+
     public function gallery(Request $request, Event $event): Response
     {
         abort_if(
@@ -132,32 +186,53 @@ class EventExperienceController extends Controller
         Event $event,
         string $section,
         bool $isOwner = false,
-        ?string $ownerToken = null,
     ): array {
         $event->syncStatus();
         $event->load(['theme', 'package']);
-        $canViewPrivate = $isOwner || (bool) $request->user()?->is_admin;
-        $canViewGallery = $event->gallery_visibility !== GalleryVisibility::Private || $canViewPrivate;
-        $allowVideo = (bool) ($event->package->allow_video ?? true);
+        $canViewPrivate = $event->galleryAvailable() && ($isOwner || ($request->user()?->is_admin && EventAccess::canViewPrivate($request, $event)));
+        $canViewGallery = $event->galleryAvailable() && ($event->gallery_visibility !== GalleryVisibility::Private || $canViewPrivate);
+        $navigation = $this->navigationPayload($request, $section, (bool) $event->package?->allow_video);
+        $types = match ($navigation['tab']) {
+            'reels' => ['video'],
+            'notes' => $navigation['filter'] === 'all' ? ['wish', 'voice'] : [$navigation['filter']],
+            'info' => [],
+            default => ['photo'],
+        };
+        $window = max(15, (int) $request->header('X-Gallery-Window', '15'));
+        $limit = $request->has('cursor') ? 15 : min(150, $window);
+        $query = $event->contributions()->where('is_approved', true)
+            ->where('processing_status', 'done')->whereIn('type', $types)
+            ->when(! $canViewPrivate, fn ($q) => $q->where('visibility', 'public'));
 
         return [
-            'navigation' => $this->navigationPayload($request, $section, $allowVideo),
+            'navigation' => $navigation,
+            // Compare only visible IDs before replacing a long, unchanged feed.
+            'galleryIds' => Inertia::optional(fn () => $canViewGallery
+                ? (clone $query)->latest('created_at')->latest('id')->limit(min($window, 10000))->pluck('id')
+                : []),
+            'totalContributions' => fn () => $canViewGallery ? (clone $query)->count() : 0,
             'event' => $this->eventPayload($event),
             'isOpen' => $event->isOpen(),
             'canViewGallery' => (bool) $canViewGallery,
             'canViewPrivate' => $canViewPrivate,
-            'ownerToken' => $ownerToken,
+            'ownerView' => $isOwner,
             'frames' => [],
-            'contributions' => fn () => $canViewGallery
-                ? Inertia::scroll(
-                    $event->contributions()
-                        ->where('is_approved', true)
-                        ->latest('created_at')
-                        ->latest('id')
-                        ->when(! $canViewPrivate, fn ($query) => $query->where('visibility', 'public'))
-                        ->cursorPaginate(15, ['id', 'type', 'layout', 'guest_name', 'message', 'visibility', 'file_disk', 'file_path', 'thumbnail_path', 'duration_seconds', 'created_at', 'width', 'height', 'dominant_color', 'processing_status'])
-                )->configureMergeIntent()->matchOn('data.id')
-                : [],
+            'contributions' => function () use ($canViewGallery, $query, $limit, $navigation, $event, $request) {
+                if (! $canViewGallery) {
+                    return [];
+                }
+
+                $page = (clone $query)->latest('created_at')->latest('id')
+                    ->cursorPaginate($limit, ['id', 'type', 'layout', 'guest_name', 'message', 'visibility', 'file_disk', 'file_path', 'thumbnail_path', 'mime_type', 'duration_seconds', 'created_at', 'width', 'height', 'dominant_color', 'processing_status']);
+
+                if ($navigation['section'] === 'album' && $navigation['view'] === 'grid'
+                    && $event->gallery_visibility === GalleryVisibility::Public && ! $request->has('cursor')) {
+                    $known = explode(',', (string) $request->header('X-Gallery-Known'), 16);
+                    GalleryPreviews::attach($event, $page->getCollection()->take(15), $known);
+                }
+
+                return Inertia::scroll($page)->configureMergeIntent()->matchOn('data.id');
+            },
         ];
     }
 
@@ -192,10 +267,12 @@ class EventExperienceController extends Controller
             'party_two_name' => $event->party_two_name,
             'event_date' => $event->event_date?->toDateString(),
             'venue' => $event->venue,
-            'notes' => $event->notes,
+            'welcome_message' => $event->welcome_message,
             'colors' => $event->colors(),
             'cover_url' => $event->cover_path ? asset('storage/'.$event->cover_path) : null,
             'gallery_visibility' => $event->gallery_visibility,
+            'gallery_available' => $event->galleryAvailable(),
+            'indexable' => $event->galleryAvailable() && $event->status->value !== 'draft' && $event->gallery_visibility === GalleryVisibility::Public,
             'theme' => $event->supportsCustomTheme() ? ($event->theme->slug ?? 'titip-momen') : 'titip-momen',
             'package_name' => $package?->name,
             'capabilities' => [

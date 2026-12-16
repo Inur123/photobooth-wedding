@@ -371,12 +371,9 @@ const rupiah = (n: number) =>
                 <p
                     class="mt-4 rounded-lg border border-dashed border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground"
                 >
-                    Masa aktif galeri dan pilihan layout foto mengikuti regulasi
-                    paket. Aktifkan toggle
-                    <strong>Kiriman Video</strong>,
-                    <strong>Unduh Arsip ZIP</strong>, atau
-                    <strong>Tema Warna Custom</strong> di sebelah kiri untuk
-                    memperbarui fasilitas paket ini secara otomatis.
+                    Masa aktif galeri dan pilihan tata letak foto mengikuti
+                    paket. Daftar fasilitas diperbarui otomatis saat Anda
+                    mengubah pengaturan video, arsip ZIP, atau tema warna.
                 </p>
             </section>
         </div>

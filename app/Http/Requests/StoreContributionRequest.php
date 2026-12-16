@@ -25,10 +25,10 @@ class StoreContributionRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         // Sanitasi teks — handle null safely
-        if ($this->has('guest_name') && $this->input('guest_name') !== null) {
+        if (is_string($this->input('guest_name'))) {
             $this->merge(['guest_name' => TextSanitizer::clean((string) $this->input('guest_name'))]);
         }
-        if ($this->has('message') && $this->input('message') !== null) {
+        if (is_string($this->input('message'))) {
             $this->merge(['message' => TextSanitizer::clean((string) $this->input('message'))]);
         }
         // Honeypot: isi diam-diam dengan nilai tidak valid agar validasi gagal tanpa respons khusus
@@ -57,14 +57,20 @@ class StoreContributionRequest extends FormRequest
             'guest_name' => ['required', 'string', 'max:60'],
             'visibility' => ['required', 'in:public,private'],
             'message' => ['nullable', 'string', 'max:500'],
-            'frame_id' => ['nullable', Rule::in([])],
+            'frame_id' => ['prohibited'],
+            'file' => ['prohibited'],
+            'layout' => ['prohibited'],
+            'duration_seconds' => ['prohibited'],
+            'owner_view' => ['sometimes', 'boolean'],
+            'view' => ['sometimes', 'in:feed,grid'],
+            'client_upload_id' => ['nullable', 'uuid'],
             '_hp' => ['sometimes', 'max:0'],
             '_ts' => ['sometimes', 'integer'],
         ];
 
         return array_merge($rules, match ($this->input('type')) {
             ContributionType::Photo->value => [
-                'file' => ['required', 'file', 'mimetypes:image/jpeg,image/png,image/webp', 'max:4096'],
+                'file' => ['required', 'file', 'mimetypes:image/jpeg,image/png,image/webp', 'max:4096', 'dimensions:max_width=8192,max_height=8192'],
                 'layout' => ['required', 'integer', Rule::in($allowedLayouts)],
             ],
             ContributionType::Video->value => [
@@ -85,23 +91,32 @@ class StoreContributionRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $v): void {
-            // Timestamp check: form submitted too fast
-            if ($this->has('_ts') && (time() - (int) $this->input('_ts')) < 3) {
+            if ($v->errors()->isNotEmpty()) {
+                return;
+            }
+            if ($this->input('type') === 'photo' && ($file = $this->file('file'))) {
+                $size = @getimagesize($file->getPathname());
+                if (! $size || $size[0] * $size[1] > 16000000) {
+                    $v->errors()->add('file', 'Pilih foto hingga 16 megapiksel.');
+                }
+            }
+
+            if ($this->has('_ts') && (time() - $this->integer('_ts')) < 3) {
                 $v->errors()->add('guest_name', 'Isi form terlalu cepat. Silakan coba lagi.');
             }
 
             // Link detection in message
-            if (ContentFilter::containsLink($this->input('message', ''))) {
+            if (ContentFilter::containsLink($this->string('message')->toString())) {
                 $v->errors()->add('message', 'Ucapan tidak boleh berisi link atau URL.');
             }
 
             // Bad word in guest_name
-            if (ContentFilter::containsBadWord($this->input('guest_name', ''))) {
+            if (ContentFilter::containsBadWord($this->string('guest_name')->toString())) {
                 $v->errors()->add('guest_name', 'Nama mengandung kata yang kurang pantas.');
             }
 
             // Bad word in message
-            if (ContentFilter::containsBadWord($this->input('message', ''))) {
+            if (ContentFilter::containsBadWord($this->string('message')->toString())) {
                 $v->errors()->add('message', 'Ucapan mengandung kata yang kurang pantas. Yuk, diperhalus dulu.');
             }
 
@@ -111,6 +126,9 @@ class StoreContributionRequest extends FormRequest
                 /** @var Event $event */
                 $event = $this->route('event');
 
+                if ($this->filled('client_upload_id') && $event->contributions()->where('client_upload_id', $this->input('client_upload_id'))->exists()) {
+                    return;
+                }
                 $recent = Contribution::where('event_id', $event->id)
                     ->where('guest_name', $this->input('guest_name'))
                     ->where('type', ContributionType::Wish->value)

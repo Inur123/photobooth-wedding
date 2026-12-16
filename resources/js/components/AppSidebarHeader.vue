@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { Users } from '@lucide/vue';
 import AppLogo from '@/components/AppLogo.vue';
 import Breadcrumbs from '@/components/Breadcrumbs.vue';
 import { Separator } from '@/components/ui/separator';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import { index as users } from '@/routes/users';
 import type { BreadcrumbItem } from '@/types';
+
+const page = usePage();
 
 withDefaults(
     defineProps<{
@@ -34,10 +38,17 @@ withDefaults(
             </template>
         </div>
 
-        <!-- Mobile Header: Clean Brand Logo only (no sidebar trigger, no breadcrumbs) -->
-        <div class="flex w-full items-center md:hidden">
+        <div class="flex w-full items-center justify-between gap-2 md:hidden">
             <Link :href="dashboard()" class="flex items-center">
                 <AppLogo />
+            </Link>
+            <Link
+                v-if="page.props.auth.user?.is_admin"
+                :href="users()"
+                class="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-primary"
+            >
+                <Users class="size-4" aria-hidden="true" />
+                Manajemen User
             </Link>
         </div>
     </header>

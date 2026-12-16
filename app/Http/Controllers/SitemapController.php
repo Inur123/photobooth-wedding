@@ -8,12 +8,13 @@ use App\Models\Event;
 use App\Support\SeoMeta;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Config;
 
 class SitemapController extends Controller
 {
     public function __invoke(Request $request): Response
     {
-        $baseUrl = rtrim($request->getSchemeAndHttpHost() ?: config('app.url', SeoMeta::PRODUCTION_URL), '/');
+        $baseUrl = rtrim($request->getSchemeAndHttpHost() ?: Config::string('app.url', SeoMeta::PRODUCTION_URL), '/');
         $today = now()->toAtomString();
 
         $urls = [
@@ -52,6 +53,7 @@ class SitemapController extends Controller
         $publicEvents = Event::query()
             ->whereIn('status', [EventStatus::Active, EventStatus::Closed])
             ->where('gallery_visibility', GalleryVisibility::Public)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->orderByDesc('is_demo')
             ->orderByDesc('updated_at')
             ->limit(200)

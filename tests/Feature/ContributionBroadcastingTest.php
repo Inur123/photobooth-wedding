@@ -38,7 +38,8 @@ class ContributionBroadcastingTest extends TestCase
             $channels = array_map(fn ($c) => $c->name, $e->broadcastOn());
 
             return in_array('events.'.$event->slug, $channels, true)
-                && in_array('events.'.$event->id, $channels, true)
+                && in_array('private-events.'.$event->id.'.owner', $channels, true)
+                && $e->broadcastWith() === []
                 && $e->broadcastAs() === 'ContributionCreated'
                 && $e->contribution->guest_name === 'Dimas & Anisa'
                 && $e->contribution->message === 'Selamat menempuh hidup baru!';
@@ -115,5 +116,16 @@ class ContributionBroadcastingTest extends TestCase
             return $e->contribution->id === $contribution->id
                 && $e->contribution->processing_status === 'done';
         });
+    }
+
+    public function test_realtime_notifications_never_contain_contribution_fields(): void
+    {
+        foreach (['public', 'private'] as $visibility) {
+            $event = Event::factory()->create(['gallery_visibility' => $visibility]);
+            $item = Contribution::factory()->for($event)->create(['visibility' => 'private']);
+            $this->assertSame([], (new ContributionCreated($item))->broadcastWith());
+            $item->update(['is_approved' => false]);
+            $this->assertSame([], (new ContributionUpdated($item))->broadcastWith());
+        }
     }
 }

@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Notifications\QueuedVerifyEmail;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\Channels\MailChannel;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
@@ -14,6 +15,27 @@ use Tests\TestCase;
 class EmailVerificationTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_verification_email_shows_the_logo_without_attachments_and_keeps_the_signed_url(): void
+    {
+        config(['mail.default' => 'array', 'auth.verification.expire' => 35]);
+        $user = User::factory()->unverified()->create();
+        $sent = app(MailChannel::class)->send($user, new QueuedVerifyEmail);
+        $email = $sent->getOriginalMessage();
+        $html = $email->getHtmlBody();
+
+        $this->assertSame([], $email->getAttachments());
+        $this->assertSame(1, substr_count($html, '<img '));
+        $this->assertStringContainsString('src="https://photobooth.titipmoment.id/images/titip-momen-logo-web.png"', $html);
+        $this->assertStringContainsString('alt="titip.moment"', $html);
+        $this->assertStringContainsString('35 menit', $html);
+        $this->assertStringContainsString('35 menit', $email->getTextBody());
+        $this->assertSame(1, preg_match('/href="([^"]+\/email\/verify\/[^"]+)"/', $html, $matches));
+        $url = html_entity_decode($matches[1]);
+        $this->assertStringContainsString($url, $email->getTextBody());
+        $this->actingAs($user)->get($url)->assertRedirect();
+        $this->assertTrue($user->refresh()->hasVerifiedEmail());
+    }
 
     public function test_registration_sends_verification_email(): void
     {

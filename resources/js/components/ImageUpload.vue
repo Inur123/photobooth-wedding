@@ -55,7 +55,7 @@ function remove() {
             @change="select"
         />
         <div
-            class="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-muted/20 p-3.5"
+            class="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/20 p-3 sm:gap-4"
         >
             <img
                 v-if="preview"
@@ -63,14 +63,14 @@ function remove() {
                 :alt="`Pratinjau ${label.toLowerCase()}`"
                 width="80"
                 height="80"
-                class="size-20 shrink-0 rounded-md border border-border bg-background object-cover"
+                class="size-14 shrink-0 rounded-md border border-border bg-background object-cover sm:size-20"
             />
             <span
                 v-else
-                class="flex size-20 shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-background text-muted-foreground"
+                class="flex size-14 shrink-0 items-center justify-center rounded-md border border-dashed border-border bg-background text-muted-foreground sm:size-20"
                 ><ImagePlus class="size-6" aria-hidden="true"
             /></span>
-            <div class="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+            <div class="flex min-w-24 flex-1 flex-col items-start gap-1.5">
                 <Button
                     type="button"
                     variant="outline"

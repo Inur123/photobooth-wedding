@@ -5,6 +5,8 @@ import { drawPhotobooth } from '@/lib/photobooth';
 
 type FacingMode = 'user' | 'environment';
 
+class CaptureError extends Error {}
+
 export function useGuestCapture(event: GuestEvent) {
     const mode = ref<ContributionType>('photo');
     const videoEl = ref<HTMLVideoElement | null>(null);
@@ -129,7 +131,7 @@ export function useGuestCapture(event: GuestEvent) {
         error.value = '';
         if (!navigator.mediaDevices?.getUserMedia) {
             error.value =
-                'Browser ini belum bisa membuka kamera. Gunakan HTTPS atau pilih file dari perangkat.';
+                'Kamera belum bisa dibuka. Periksa izin kamera atau pilih foto dari perangkat.';
             return;
         }
         const ticket = ++generation;
@@ -238,7 +240,8 @@ export function useGuestCapture(event: GuestEvent) {
             canvas.toBlob(resolve, mimeOut, qualityOut),
         );
         if (ticket !== generation) return;
-        if (!blob) throw new Error('Foto gagal diproses. Silakan coba lagi.');
+        if (!blob)
+            throw new CaptureError('Foto gagal diproses. Silakan coba lagi.');
         acceptFile(
             new File([blob], `titip-moment.${extOut}`, { type: mimeOut }),
         );
@@ -254,7 +257,7 @@ export function useGuestCapture(event: GuestEvent) {
             if (shots.value.length < layout.value) {
                 const video = videoEl.value;
                 if (!video?.videoWidth)
-                    throw new Error(
+                    throw new CaptureError(
                         'Kamera belum siap. Aktifkan kembali kamera.',
                     );
                 const shot = document.createElement('canvas');
@@ -262,7 +265,9 @@ export function useGuestCapture(event: GuestEvent) {
                 shot.height = video.videoHeight;
                 const context = shot.getContext('2d');
                 if (!context)
-                    throw new Error('Kamera tidak dapat mengambil foto.');
+                    throw new CaptureError(
+                        'Kamera tidak dapat mengambil foto.',
+                    );
                 if (mirrored.value) {
                     context.translate(shot.width, 0);
                     context.scale(-1, 1);
@@ -278,7 +283,7 @@ export function useGuestCapture(event: GuestEvent) {
         } catch (cause) {
             if (ticket === generation)
                 error.value =
-                    cause instanceof Error
+                    cause instanceof CaptureError
                         ? cause.message
                         : 'Foto gagal diambil.';
         } finally {
@@ -482,7 +487,7 @@ export function useGuestCapture(event: GuestEvent) {
             } catch (cause) {
                 if (ticket === generation)
                     error.value =
-                        cause instanceof Error
+                        cause instanceof CaptureError
                             ? cause.message
                             : 'Foto tidak dapat dibaca.';
             } finally {
@@ -528,7 +533,7 @@ export function useGuestCapture(event: GuestEvent) {
                 const timeout = setTimeout(
                     () =>
                         reject(
-                            new Error(
+                            new CaptureError(
                                 'File tidak dapat dibaca. Coba file lain.',
                             ),
                         ),
@@ -540,7 +545,7 @@ export function useGuestCapture(event: GuestEvent) {
                         resolve(media.duration);
                     else
                         reject(
-                            new Error(
+                            new CaptureError(
                                 'Durasi file tidak terbaca. Rekam langsung atau gunakan file lain.',
                             ),
                         );
@@ -548,7 +553,9 @@ export function useGuestCapture(event: GuestEvent) {
                 media.onerror = () => {
                     clearTimeout(timeout);
                     reject(
-                        new Error('File tidak dapat diputar oleh browser ini.'),
+                        new CaptureError(
+                            'File tidak dapat diputar oleh browser ini.',
+                        ),
                     );
                 };
                 media.src = objectUrl;
@@ -558,13 +565,13 @@ export function useGuestCapture(event: GuestEvent) {
                 ? event.capabilities.max_video_seconds
                 : event.capabilities.max_voice_seconds;
             if (duration > maxSeconds)
-                throw new Error(`Durasi maksimal ${maxSeconds} detik.`);
+                throw new CaptureError(`Durasi maksimal ${maxSeconds} detik.`);
             elapsed.value = Math.max(1, Math.ceil(duration));
             acceptFile(selectedFile);
         } catch (cause) {
             if (ticket === generation)
                 error.value =
-                    cause instanceof Error
+                    cause instanceof CaptureError
                         ? cause.message
                         : 'File tidak dapat dibaca.';
         } finally {

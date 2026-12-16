@@ -18,11 +18,13 @@ defineProps<{
         slug: string;
         category: string;
         status: string;
+        display_status: string;
         party_one_name: string;
         party_two_name: string | null;
         event_date: string | null;
         venue: string | null;
         notes: string | null;
+        welcome_message: string | null;
         gallery_visibility: string;
         is_demo: boolean;
         package_id: string | null;
@@ -35,7 +37,7 @@ defineProps<{
         user_id?: string | null;
         cover_url: string | null;
     };
-    ownerUrl: string;
+    ownerUrl: string | null;
     guestUrl: string;
     eventColors: { primary: string; accent: string; neutral: string };
     packages: Array<{

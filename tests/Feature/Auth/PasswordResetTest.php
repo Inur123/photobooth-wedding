@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use App\Models\User;
 use App\Notifications\QueuedResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\Channels\MailChannel;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Features;
 use Tests\TestCase;
@@ -12,6 +13,25 @@ use Tests\TestCase;
 class PasswordResetTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_reset_email_shows_the_logo_without_attachments_and_preserves_the_address(): void
+    {
+        config(['mail.default' => 'array', 'auth.passwords.users.expire' => 45]);
+        $user = User::factory()->create(['email' => 'acara+uji@example.com']);
+        $notification = new QueuedResetPassword('sample-token');
+        $email = app(MailChannel::class)->send($user, $notification)->getOriginalMessage();
+        $html = $email->getHtmlBody();
+        $url = route('password.reset', ['token' => $notification->token, 'email' => $user->email]);
+
+        $this->assertSame([], $email->getAttachments());
+        $this->assertSame(1, substr_count($html, '<img '));
+        $this->assertStringContainsString('src="https://photobooth.titipmoment.id/images/titip-momen-logo-web.png"', $html);
+        $this->assertStringContainsString('alt="titip.moment"', $html);
+        $this->assertStringContainsString('href="'.e($url).'"', $html);
+        $this->assertStringContainsString($url, $email->getTextBody());
+        $this->assertStringContainsString('45 menit', $html);
+        $this->assertStringContainsString('45 menit', $email->getTextBody());
+    }
 
     protected function setUp(): void
     {

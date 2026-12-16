@@ -6,6 +6,9 @@ use App\Enums\GalleryVisibility;
 use App\Models\Contribution;
 use App\Models\Event;
 use App\Models\User;
+use Aws\MockHandler;
+use Aws\Result;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -47,7 +50,39 @@ class ContributionPrivacyTest extends TestCase
         $this->get(route('event.section', ['event' => $event, 'section' => 'album']))
             ->assertInertia(fn ($page) => $page->where('canViewPrivate', false)->has('contributions.data', 0)->missing('event.owner_access_token'));
         $this->actingAs(User::factory()->create())->get($mediaUrl)->assertNotFound();
-        $this->actingAs(User::factory()->admin()->create())->get($mediaUrl)->assertRedirect($photo->file_url);
+        $this->assertSame($mediaUrl, $photo->file_url);
+        $this->actingAs(User::factory()->admin()->create())->get($mediaUrl)
+            ->assertOk()->assertHeaderMissing('Location')
+            ->assertHeader('Cache-Control', 'no-store, private');
+    }
+
+    public function test_remote_media_stays_on_the_app_domain_and_supports_video_seeking(): void
+    {
+        $mock = new MockHandler;
+        $mock->append(
+            new Result(['ContentLength' => 5]),
+            new Result(['Body' => Utils::streamFor('bcd'), 'ContentLength' => 3, 'ContentRange' => 'bytes 1-3/5']),
+            new Result(['Body' => Utils::streamFor('abcde'), 'ContentLength' => 5]),
+        );
+        config(['filesystems.disks.r2' => [
+            'driver' => 's3', 'region' => 'auto', 'bucket' => 'media', 'key' => 'fixture', 'secret' => 'fixture',
+            'endpoint' => 'https://files.example.test', 'handler' => $mock, 'use_path_style_endpoint' => true,
+        ]]);
+        Storage::forgetDisk('r2');
+        $video = Contribution::factory()->create([
+            'file_disk' => 'r2', 'file_path' => 'private/sample.mp4', 'mime_type' => 'video/mp4',
+            'type' => 'video', 'visibility' => 'public', 'processing_status' => 'done',
+        ]);
+        $url = route('contributions.media', $video);
+        $this->head($url)->assertOk()->assertHeader('Content-Length', '5');
+        $response = $this->get($url, ['Range' => 'bytes=1-3']);
+        $response->assertStatus(206)->assertHeader('Content-Range', 'bytes 1-3/5')
+            ->assertHeader('Content-Type', 'video/mp4')->assertHeaderMissing('Location')->assertStreamedContent('bcd');
+        $this->assertSame('bytes=1-3', $mock->getLastCommand()['Range']);
+        $this->assertStringNotContainsString('files.example.test', $response->headers->get('Content-Security-Policy'));
+        $this->get($url.'?download=1')->assertOk()->assertDownload('momen.mp4')->assertStreamedContent('abcde');
+        $video->update(['is_approved' => false]);
+        $this->get($url)->assertNotFound();
     }
 
     public function test_public_feed_excludes_private_and_moderated_items_for_all_media_types(): void
@@ -76,11 +111,13 @@ class ContributionPrivacyTest extends TestCase
         $this->get(route('event.owner', ['event' => $event, 'token' => 'wrong']))->assertNotFound();
         $this->get($photo->thumbnail_url)->assertNotFound();
         $this->get(route('event.owner', ['event' => $event, 'token' => $event->owner_access_token]))
+            ->assertRedirect(route('event.owner.album', [$event, 'album']));
+        $this->get(route('event.owner.album', [$event, 'album']))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->where('canViewPrivate', true)
                 ->where('canViewGallery', true)
-                ->where('ownerToken', $event->owner_access_token)
+                ->missing('ownerToken')->where('ownerView', true)
                 ->has('contributions.data', 1)
                 ->missing('event.owner_access_token'));
         // Guest route on private event never displays private contributions:

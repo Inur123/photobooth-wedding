@@ -18,14 +18,99 @@ class ClientEventTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_client_totals_cover_all_pages_but_search_only_matches_owned_events(): void
+    {
+        $client = User::factory()->create();
+        $package = Package::factory()->create();
+        $old = Event::factory()->for($client)->for($package)->create(['created_at' => now()->subDay(), 'slug' => 'pesta-lama']);
+        Event::factory()->for($client)->count(9)->create();
+        $other = Event::factory()->create(['slug' => 'pesta-lama-lain']);
+        Contribution::factory()->for($old)->wish()->count(3)->create();
+        Contribution::factory()->for($other)->wish()->create();
+
+        $this->actingAs($client)->get('/dashboard?page=2')->assertInertia(fn ($page) => $page
+            ->has('events', 1)->where('pagination.total', 10)->where('stats.active', 10)
+            ->where('stats.contributions', 3)->where('events.0.id', $old->id));
+        $this->get('/my-events?page=2')->assertInertia(fn ($page) => $page
+            ->has('userEvents', 4)->where('pagination.total', 10));
+        $this->get('/my-events?search=pesta-lama')->assertInertia(fn ($page) => $page
+            ->has('userEvents', 1)->where('userEvents.0.id', $old->id));
+        $this->get('/my-events?paket='.$package->slug)->assertInertia(fn ($page) => $page
+            ->where('selectedEventId', $old->id)->where('userEvents.0.id', $old->id));
+    }
+
     public function test_non_admin_client_can_view_own_event_management_page(): void
     {
         $client = User::factory()->create(['is_admin' => false]);
-        $event = Event::factory()->create(['user_id' => $client->id]);
+        $event = Event::factory()->create([
+            'user_id' => $client->id,
+            'notes' => 'Khusus admin',
+            'welcome_message' => 'Untuk tamu',
+        ]);
 
         $response = $this->actingAs($client)->get(route('client.events.show', $event));
 
-        $response->assertOk();
+        $response->assertOk()->assertDontSee('Khusus admin')
+            ->assertInertia(fn ($page) => $page
+                ->missing('event.notes')
+                ->where('event.welcome_message', 'Untuk tamu'));
+    }
+
+    public function test_client_filters_the_entire_album_before_pagination(): void
+    {
+        $client = User::factory()->create();
+        $event = Event::factory()->for($client)->create();
+        $hidden = Contribution::factory()->wish()->for($event)->create([
+            'is_approved' => false,
+            'created_at' => now()->subHour(),
+        ]);
+        Contribution::factory()->wish()->for($event)->count(24)->create();
+        Contribution::factory()->wish()->create(['is_approved' => false]);
+
+        $this->actingAs($client)->get(route('client.events.show', [$event, 'filter' => 'hidden', 'page' => 3]))
+            ->assertInertia(fn ($page) => $page
+                ->where('stats.total', 25)
+                ->where('stats.hidden', 1)
+                ->where('filter', 'hidden')
+                ->where('contributions.current_page', 1)
+                ->has('contributions.data', 1)
+                ->where('contributions.data.0.id', $hidden->id));
+
+        $this->get(route('client.events.show', [$event, 'filter' => 'approved', 'page' => 2]))
+            ->assertInertia(fn ($page) => $page
+                ->has('contributions.data', 12)
+                ->where('contributions.total', 24)
+                ->where('contributions.prev_page_url', fn ($url) => str_contains($url, 'filter=approved')));
+    }
+
+    public function test_elapsed_gallery_expiry_overrides_manual_active_status_for_the_client(): void
+    {
+        $client = User::factory()->create();
+        $event = Event::factory()->for($client)->create(['expires_at' => now()->subDay()]);
+
+        $this->actingAs($client)->get(route('client.events.show', $event))
+            ->assertInertia(fn ($page) => $page
+                ->where('event.status', 'expired')
+                ->where('event.gallery_available', false)
+                ->where('ownerUrl', null));
+        $this->get(route('client.events.index'))
+            ->assertInertia(fn ($page) => $page->where('userEvents.0.status', 'expired'));
+        $this->get('/my-packages')
+            ->assertInertia(fn ($page) => $page->where('packages.0.used_by', null));
+    }
+
+    public function test_package_link_selects_only_an_active_event_owned_by_the_client(): void
+    {
+        $client = User::factory()->create();
+        $package = Package::factory()->create();
+        $event = Event::factory()->for($client)->for($package)->create(['status' => EventStatus::Active]);
+        Event::factory()->for($client)->for($package)->create(['expires_at' => now()->subDay(), 'created_at' => now()->addMinute()]);
+        $other = Event::factory()->create();
+
+        $this->actingAs($client)->get(route('client.events.index', ['paket' => $package->slug]))
+            ->assertInertia(fn ($page) => $page->where('selectedEventId', $event->id));
+        $this->get(route('client.events.index', ['paket' => $other->package->slug]))
+            ->assertInertia(fn ($page) => $page->where('selectedEventId', null));
     }
 
     public function test_client_visiting_events_index_renders_table(): void
@@ -66,6 +151,7 @@ class ClientEventTest extends TestCase
             'status' => EventStatus::Draft,
             'party_one_name' => 'Adit',
             'party_two_name' => 'Bunga',
+            'notes' => 'Tetap internal',
         ]);
 
         $originalDate = $event->event_date?->toDateString();
@@ -75,7 +161,8 @@ class ClientEventTest extends TestCase
             'party_two_name' => 'Bunga Lestari',
             'event_date' => '2026-12-25',
             'venue' => 'Gedung Kesenian',
-            'notes' => 'Selamat datang semuanya!',
+            'welcome_message' => 'Selamat datang semuanya!',
+            'notes' => 'Tidak boleh tersimpan',
             'gallery_visibility' => 'private',
             'theme_id' => $theme->id,
             'package_id' => $otherPackage->id, // Attempt to tamper package
@@ -88,7 +175,8 @@ class ClientEventTest extends TestCase
         $this->assertSame('Aditya Pratama', $event->party_one_name);
         $this->assertSame('Bunga Lestari', $event->party_two_name);
         $this->assertSame('Gedung Kesenian', $event->venue);
-        $this->assertSame('Selamat datang semuanya!', $event->notes);
+        $this->assertSame('Selamat datang semuanya!', $event->welcome_message);
+        $this->assertSame('Tetap internal', $event->notes);
         // Ensure package, event_date, and status were NOT modified by client
         $this->assertSame($originalPackage->id, $event->package_id);
         $this->assertSame(EventStatus::Draft, $event->status);
@@ -166,6 +254,7 @@ class ClientEventTest extends TestCase
 
         $response->assertOk();
         $response->assertHeader('content-type', 'application/zip');
+        unlink($response->baseResponse->getFile()->getPathname());
     }
 
     public function test_event_automatically_sets_expires_at_based_on_package_gallery_days(): void

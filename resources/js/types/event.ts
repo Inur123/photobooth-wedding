@@ -10,14 +10,15 @@ export type GuestSection =
 
 export type GuestEvent = {
     slug: string;
-    category: 'wedding' | 'birthday' | 'engagement' | 'other';
+    category: 'wedding' | 'birthday' | 'engagement' | 'corporate' | 'other';
     party_one_name: string;
     party_two_name: string | null;
     event_date: string | null;
     venue: string | null;
-    notes?: string | null;
+    welcome_message?: string | null;
     cover_url: string | null;
-    gallery_visibility: 'public' | 'private' | 'unlisted';
+    gallery_available: boolean;
+    gallery_visibility: 'public' | 'private';
     theme: string;
     package_name: string | null;
     colors: { primary: string; accent: string; neutral: string };
@@ -43,6 +44,7 @@ export type GuestContribution = {
     message: string | null;
     file_url: string | null;
     thumbnail_url: string | null;
+    grid_preview?: string;
     mime_type?: string | null;
     duration_seconds: number | null;
     created_at: string;
@@ -73,9 +75,11 @@ export type GuestExperienceProps = {
         filter: 'all' | 'wish' | 'voice';
     };
     event: GuestEvent;
+    totalContributions: number;
+    galleryIds?: string[];
     contributions: PaginatedContributions | GuestContribution[];
     isOpen: boolean;
     canViewGallery: boolean;
     canViewPrivate: boolean;
-    ownerToken?: string | null;
+    ownerView?: boolean;
 };

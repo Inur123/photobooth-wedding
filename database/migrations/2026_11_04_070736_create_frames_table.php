@@ -11,7 +11,7 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('frames', function (Blueprint $table) {
+        Schema::create('frames', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->foreignUuid('event_id')->nullable()->constrained()->cascadeOnDelete();
             $table->string('name');
